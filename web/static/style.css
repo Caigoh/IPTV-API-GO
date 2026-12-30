@@ -299,3 +299,76 @@ pre.log-view {
 .num-wrap { display: flex; align-items: center; gap: 8px; }
 .num-wrap input { flex: 1; min-width: 0; }
 .num-wrap .small { flex: none; white-space: nowrap; }
+
+/* ---- 播放方案卡片与配置分组 ---- */
+.scheme-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 6px 0 12px;
+}
+.scheme-option {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  text-align: left;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color .15s, background .15s, transform .15s;
+}
+.scheme-option:hover { border-color: rgba(68, 219, 200, 0.55); transform: translateY(-1px); }
+.scheme-option.on {
+  border-color: var(--accent);
+  background: rgba(68, 219, 200, 0.12);
+  box-shadow: 0 0 0 1px rgba(68, 219, 200, 0.25) inset;
+}
+.scheme-radio {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted);
+  position: relative;
+}
+.scheme-option.on .scheme-radio { border-color: var(--accent); }
+.scheme-option.on .scheme-radio::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.scheme-body { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.scheme-title { font-size: 14px; font-weight: 700; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.scheme-title em {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: var(--accent);
+  background: rgba(68, 219, 200, 0.12);
+}
+.scheme-desc { font-size: 12px; line-height: 1.5; color: var(--muted); }
+.scheme-preview { font-size: 11px; color: #9fd8e6; word-break: break-all; line-height: 1.45; }
+.config-section .card-head h2 { font-size: 15px; }
+.config-section .field-desc { max-width: 72ch; }
+.config-savebar {
+  position: sticky;
+  bottom: 10px;
+  z-index: 5;
+  background: rgba(11, 29, 38, 0.94);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 12px;
+  backdrop-filter: blur(12px);
+}
+@media (max-width: 560px) {
+  .scheme-picker { grid-template-columns: 1fr; }
+  .scheme-option { padding: 10px; }
+}

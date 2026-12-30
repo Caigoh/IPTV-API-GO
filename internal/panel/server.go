@@ -248,11 +248,16 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 400, map[string]any{"ok": false, "error": "请求格式错误"})
 			return
 		}
-		if err := s.app.ApplyConfig(req.Values); err != nil {
+		queued, err := s.app.ApplyConfig(req.Values)
+		if err != nil {
 			writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "message": "已保存，正在重新加载并更新"})
+		msg := "已保存，已开始重新生成播放列表"
+		if queued {
+			msg = "已保存，当前更新完成后会自动重新生成播放列表"
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "message": msg})
 	default:
 		writeJSON(w, 405, map[string]any{"ok": false, "error": "method not allowed"})
 	}

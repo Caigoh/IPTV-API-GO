@@ -22,6 +22,9 @@ const KEY_LABELS = {
   output_tier_mode: "分档输出方案",
   tier_uhd_resolution: "超清档最低分辨率",
   tier_hd_resolution: "高清档最低分辨率",
+  cctv_health_check: "央视频线路可用性检测",
+  cctv_cache_mb: "央视频分片缓存（MB）",
+  whitelist_first: "白名单始终置顶",
   min_resolution: "最低分辨率",
   max_resolution: "最高分辨率",
   min_speed: "最低速率",
@@ -98,7 +101,74 @@ const KEY_LABELS = {
 const ENUM_LABELS = {
   ipv_type: { all: "自动（IPv4/IPv6）", ipv4: "仅 IPv4", ipv6: "仅 IPv6" },
   speed_test_mode: { quick: "快速测速", full: "全量测速" },
+  output_tier_mode: { off: "原样合并", suffix: "频道名分档", group: "分组分档" },
+  performance_mode: { auto: "自动", powersave: "省电", balance: "平衡", fast: "高速" },
+  update_mode: { interval: "按间隔小时", time: "按每天时间点", cron: "Cron 表达式" },
 };
+
+const SCHEME_OPTIONS = [
+  {
+    value: "off",
+    title: "原样合并",
+    tag: "兼容旧播放器",
+    desc: "不拆分档位，频道下保留所有线路。",
+    preview: "CCTV-1 → 超清 / 高清 / 标清线路都在这一个频道里",
+  },
+  {
+    value: "suffix",
+    title: "频道名分档",
+    tag: "推荐",
+    desc: "每个档位生成一个频道条目，切换线路时不会混到别的清晰度。",
+    preview: "CCTV-1 [超清] · CCTV-1 [高清] · CCTV-1 [标清]",
+  },
+  {
+    value: "group",
+    title: "分组分档",
+    tag: "保持频道名",
+    desc: "频道名不变，按原分组拆成超清 / 高清 / 标清三个分组，EPG 匹配最稳。",
+    preview: "央视·超清 / 央视·高清 / 央视·标清",
+  },
+];
+
+const SCHEME_KEYS = ["tier_uhd_resolution", "tier_hd_resolution", "output_urls_limit"];
+
+const CONFIG_SECTIONS = [
+  {
+    title: "更新与节目单",
+    desc: "自动更新频率、启动更新与 EPG。",
+    keys: ["open_update", "update_mode", "update_cron", "update_interval", "update_times", "update_startup", "open_epg", "open_update_time"],
+  },
+  {
+    title: "线路筛选与测速",
+    desc: "测速模式、并发和清晰度/速度门槛。",
+    keys: ["open_speed_test", "speed_test_mode", "open_full_speed_test", "performance_mode", "min_speed", "min_resolution", "max_resolution", "open_filter_resolution", "open_filter_speed", "open_supply"],
+  },
+  {
+    title: "来源与接入",
+    desc: "协议类型、来源开关和对外访问地址。",
+    keys: ["ipv_type", "sort_by", "open_local", "open_subscribe", "public_url", "open_url_info"],
+  },
+  {
+    title: "央视频网关",
+    desc: "内嵌网关的缓存和更新时可用性检测。",
+    keys: ["cctv_health_check", "cctv_cache_mb"],
+  },
+];
+
+// 旧版兼容项和纯兼容占位项不直接展示，避免设置页堆满无效开关。
+const HIDDEN_CONFIG_KEYS = new Set([
+  "open_rtmp", "open_stream_screenshot", "stream_screenshot_timeout", "stream_screenshot_width",
+  "rtmp_idle_timeout", "rtmp_max_streams", "rtmp_transcode_mode", "open_realtime_write",
+  "open_request", "open_use_cache", "open_subscribe_epg", "open_unmatch_category",
+  "open_empty_category", "urls_limit", "language", "public_scheme", "public_domain",
+  "cdn_url", "local_num", "subscribe_num", "open_auto_disable_source", "open_subscribe_logo",
+  "logo_type", "open_headers", "open_filter_ad", "speed_test_timeout", "request_timeout",
+  "speed_test_filter_host", "speed_test_target", "quick_test_target", "speed_test_limit",
+  "resolution_speed_map", "open_m3u_result", "whitelist_first", "location", "isp",
+  "source_file", "final_file", "time_zone", "service_port", "open_service",
+]);
+
+let schemeMode = "suffix";
 
 const LOG_NAMES = { log: "运行日志", result: "结果日志", speed: "测速日志", unmatch: "未匹配频道" };
 
@@ -501,34 +571,105 @@ function applyUpdateModeVisibility() {
   toggle("update_times", mode === "time");
 }
 
+function renderSchemePicker() {
+  const picker = $("#schemePicker");
+  if (!picker) return;
+  const schema = ui.schema;
+  const saved = (schema.items.find((i) => i.key === "output_tier_mode") || {}).value || "suffix";
+  picker.innerHTML = "";
+  SCHEME_OPTIONS.forEach((opt) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "scheme-option" + (schemeMode === opt.value ? " on" : "");
+    btn.dataset.scheme = opt.value;
+    btn.innerHTML = `<span class="scheme-radio"></span>
+      <span class="scheme-body">
+        <span class="scheme-title">${esc(opt.title)} <em>${esc(opt.tag)}</em></span>
+        <span class="scheme-desc">${esc(opt.desc)}</span>
+        <span class="scheme-preview mono">${esc(opt.preview)}</span>
+      </span>`;
+    btn.addEventListener("click", () => {
+      schemeMode = opt.value;
+      renderSchemePicker();
+      updateSchemeHint(saved);
+    });
+    picker.appendChild(btn);
+  });
+  updateSchemeHint(saved);
+}
+
+function updateSchemeHint(saved) {
+  const hint = $("#schemeHint");
+  const badge = $("#schemeActive");
+  const label = ENUM_LABELS.output_tier_mode[schemeMode] || schemeMode;
+  if (badge) {
+    const changed = schemeMode !== saved;
+    badge.textContent = changed ? `待保存：${label}` : `当前生效：${label}`;
+    badge.className = "pill " + (changed ? "busy" : "ok");
+  }
+  if (hint) {
+    hint.textContent = schemeMode === "off"
+      ? "原样合并：不改动旧播放列表结构，适合老电视或旧客户端。"
+      : (schemeMode === "suffix"
+        ? "频道名分档：每个档位一个频道条目，改完保存后自动重新生成。"
+        : "分组分档：频道名不变，按档位拆成独立分组，EPG 匹配最稳。");
+  }
+}
+
 function renderConfig() {
   const schema = ui.schema;
-  const commonWrap = $("#commonFields");
+  const schemeFields = $("#schemeFields");
+  const sectionsWrap = $("#configSections");
   const advWrap = $("#advancedFields");
-  commonWrap.innerHTML = "";
+  if (!schemeFields || !sectionsWrap || !advWrap) return;
+  schemeFields.innerHTML = "";
+  sectionsWrap.innerHTML = "";
   advWrap.innerHTML = "";
-  const commonSet = new Set(schema.common_keys || []);
   const byKey = new Map(schema.items.map((i) => [i.key, i]));
-  (schema.common_keys || []).forEach((key) => {
-    if (byKey.has(key)) commonWrap.appendChild(fieldControl(byKey.get(key)));
+  schemeMode = ((byKey.get("output_tier_mode") || {}).value) || "suffix";
+  renderSchemePicker();
+  SCHEME_KEYS.forEach((key) => {
+    if (byKey.has(key)) schemeFields.appendChild(fieldControl(byKey.get(key)));
   });
+
+  const used = new Set(["output_tier_mode", ...SCHEME_KEYS]);
+  CONFIG_SECTIONS.forEach((section) => {
+    const keys = section.keys.filter((key) => byKey.has(key));
+    if (!keys.length) return;
+    const card = document.createElement("div");
+    card.className = "card config-section";
+    const head = document.createElement("div");
+    head.className = "card-head";
+    head.innerHTML = `<div><h2>${esc(section.title)}</h2><div class="small muted">${esc(section.desc)}</div></div>`;
+    const body = document.createElement("div");
+    keys.forEach((key) => {
+      used.add(key);
+      body.appendChild(fieldControl(byKey.get(key)));
+    });
+    card.append(head, body);
+    sectionsWrap.appendChild(card);
+  });
+
   schema.items.forEach((item) => {
-    if (!commonSet.has(item.key)) advWrap.appendChild(fieldControl(item));
+    if (used.has(item.key) || HIDDEN_CONFIG_KEYS.has(item.key)) return;
+    advWrap.appendChild(fieldControl(item));
   });
-  const modeField = commonWrap.querySelector('.field[data-key="update_mode"]');
+  const advCount = advWrap.children.length;
+
+  const modeField = sectionsWrap.querySelector('.field[data-key="update_mode"]');
   if (modeField) {
     const modeSelect = modeField.querySelector("select");
     if (modeSelect) modeSelect.addEventListener("change", applyUpdateModeVisibility);
   }
   applyUpdateModeVisibility();
-  const advCount = schema.items.length - (schema.common_keys || []).length;
-  $("#advancedBox").querySelector("summary").textContent = `展开全部配置项（高级，共 ${advCount} 项）`;
+  $("#advancedBox").querySelector("summary").textContent = `展开更多高级配置（旧版兼容，共 ${advCount} 项）`;
+  $("#advancedBox").hidden = advCount === 0;
   const tmpl = $("#templatePathHint");
   if (tmpl) tmpl.textContent = schema.template_path || "";
 }
 
 function collectConfigValues() {
-  const values = {};
+  const values = { output_tier_mode: schemeMode };
   $$("#tab-config .field").forEach((wrap) => {
     const key = wrap.dataset.key;
     const item = ui.schema.items.find((i) => i.key === key);
@@ -544,11 +685,10 @@ $("#saveConfigBtn").addEventListener("click", async (e) => {
   try {
     const res = await api("/api/config", { method: "POST", body: { values: collectConfigValues() } });
     if (res.ok) {
-      $("#configMsg").textContent = "已保存，正在重启并更新";
+      $("#configMsg").textContent = res.message || "已保存并应用";
       showToast(res.message || "已保存并应用");
       ui.schema = null;
       await loadConfig();
-      switchTab("overview");
       setTimeout(refreshState, 1200);
     } else {
       $("#configMsg").textContent = res.error || "保存失败";

@@ -23,7 +23,7 @@ func writeFile(t *testing.T, path, content string) {
 func TestRunWithWhitelistOnly(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, filepath.Join(dir, "config", "config.ini"),
-		"[Settings]\nopen_epg = False\nopen_local = False\nopen_subscribe = False\nopen_history = False\nopen_update_time = True\npublic_url = http://router.test:21029\noutput_urls_limit = 2\nspeed_test_limit = 0\nopen_m3u_result = True\n")
+		"[Settings]\nopen_epg = False\nopen_local = False\nopen_subscribe = False\nopen_history = False\nopen_update_time = True\npublic_url = http://router.test:21029\noutput_urls_limit = 2\noutput_tier_mode = off\nspeed_test_limit = 0\nopen_m3u_result = True\n")
 	writeFile(t, filepath.Join(dir, "config", "user_demo.txt"),
 		"📺央视频道,#genre#\nCCTV-1 综合\nCCTV-6 电影\n📡卫视频道,#genre#\n浙江卫视\n")
 	writeFile(t, filepath.Join(dir, "config", "whitelist.txt"),

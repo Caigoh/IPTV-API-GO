@@ -19,25 +19,26 @@ import (
 	"github.com/Caigoh/IPTV-API-GO/internal/model"
 )
 
-const Version = "1.2.0"
+const Version = "1.2.1"
 
 type App struct {
 	WorkDir string
 
-	mu        sync.Mutex
-	cfg       *config.Config
-	run       model.RunState
-	result    model.ResultStats
-	updating  bool
-	events    []model.RuntimeEvent
-	startedAt float64
-	schedNext time.Time
-	cpuPct    float64
-	memBytes  int64
-	memLimit  int64
-	hasRes    bool
-	lastCPU   uint64
-	lastCPUT  time.Time
+	mu            sync.Mutex
+	cfg           *config.Config
+	run           model.RunState
+	result        model.ResultStats
+	updating      bool
+	pendingUpdate string
+	events        []model.RuntimeEvent
+	startedAt     float64
+	schedNext     time.Time
+	cpuPct        float64
+	memBytes      int64
+	memLimit      int64
+	hasRes        bool
+	lastCPU       uint64
+	lastCPUT      time.Time
 
 	CCTV *cctv.Service
 }
@@ -153,6 +154,7 @@ func (a *App) resetSchedule() {
 func (a *App) TriggerUpdate(reason string) bool {
 	a.mu.Lock()
 	if a.updating {
+		a.pendingUpdate = reason
 		a.mu.Unlock()
 		return false
 	}
@@ -229,12 +231,20 @@ func (a *App) finishRun(st model.RunState, res *model.ResultStats) {
 	if res != nil {
 		a.result = *res
 	}
+	pending := a.pendingUpdate
+	a.pendingUpdate = ""
 	a.mu.Unlock()
 	a.saveRunState()
+	if pending != "" {
+		a.addEvent("继续执行排队更新：%s", pending)
+		a.TriggerUpdate(pending)
+	}
 }
 
-// ApplyConfig validates and saves panel edits, then triggers an update.
-func (a *App) ApplyConfig(values map[string]string) error {
+// ApplyConfig validates and saves panel edits, then triggers an update. When
+// an update is already running the new config is applied right after it ends
+// so the saved scheme always takes effect without a second manual save.
+func (a *App) ApplyConfig(values map[string]string) (bool, error) {
 	cfg := a.Config()
 	merged := map[string]string{}
 	for k, v := range cfg.Values {
@@ -245,15 +255,15 @@ func (a *App) ApplyConfig(values map[string]string) error {
 	}
 	clean, err := config.Validate(merged)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := config.WriteUser(cfg, clean); err != nil {
-		return err
+		return false, err
 	}
 	_, _ = a.ReloadConfig()
 	a.resetSchedule()
-	a.TriggerUpdate("保存配置")
-	return nil
+	started := a.TriggerUpdate("保存配置")
+	return !started, nil
 }
 
 // ResetConfig removes user_config.ini and triggers an update.

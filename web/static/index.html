@@ -90,22 +90,27 @@
 
       <!-- 配置 -->
       <section id="tab-config" class="tab-panel">
-        <div class="card">
+        <div class="card" id="schemeCard">
           <div class="card-head">
-            <h2>常用设置</h2>
-            <span class="small muted">保存后自动重启并更新</span>
+            <h2>播放方案</h2>
+            <span class="pill" id="schemeActive">—</span>
           </div>
-          <div id="commonFields"></div>
+          <div id="schemePicker" class="scheme-picker"></div>
+          <div id="schemeFields"></div>
+          <p class="small muted" id="schemeHint">选择方案后点击底部「保存并应用」，播放列表会自动重新生成。</p>
+        </div>
+        <div id="configSections"></div>
+        <div class="card">
           <details class="advanced" id="advancedBox">
-            <summary>展开全部配置项（高级）</summary>
+            <summary>展开更多高级配置（旧版兼容）</summary>
             <div id="advancedFields"></div>
           </details>
-          <div class="sticky-actions">
-            <span class="msg" id="configMsg">修改后点右侧保存</span>
-            <div>
-              <button class="btn small danger" id="resetConfigBtn" style="margin-right:6px">恢复默认</button>
-              <button class="btn primary" id="saveConfigBtn">保存并应用</button>
-            </div>
+        </div>
+        <div class="sticky-actions config-savebar">
+          <span class="msg" id="configMsg">修改后点右侧保存</span>
+          <div>
+            <button class="btn small danger" id="resetConfigBtn" style="margin-right:6px">恢复默认</button>
+            <button class="btn primary" id="saveConfigBtn">保存并应用</button>
           </div>
         </div>
       </section>

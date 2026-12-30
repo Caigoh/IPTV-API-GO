@@ -83,7 +83,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ipt
 
 | 配置项 | 默认值 | 说明 |
 |---|---|---|
-| `output_tier_mode` | `off` | `off` 原样合并；`suffix` 输出 `频道名 [超清/高清/标清]`；`group` 按 `原分组·超清/高清/标清` 分组 |
+| `output_tier_mode` | `suffix` | `off` 原样合并；`suffix` 输出 `频道名 [超清/高清/标清]`；`group` 按 `原分组·超清/高清/标清` 分组 |
 | `tier_uhd_resolution` | `1920x1080` | 超清档最低分辨率 |
 | `tier_hd_resolution` | `1280x720` | 高清档最低分辨率，低于该值归为标清 |
 | `output_urls_limit` | `10` | 每个档位条目最多保留的线路数 |
