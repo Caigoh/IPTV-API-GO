@@ -2,11 +2,13 @@ package cctv
 
 import "strings"
 
+// Channel is one Yangshipin live channel entry.
 type Channel struct {
 	Slug, Name, Group       string
 	ContentID, LiveID, Defn string
 }
 
+// Catalog is the 64-channel Yangshipin catalog used by the gateway.
 var Catalog = []Channel{
 	{Slug: "cctv1", Name: "CCTV-1 综合", Group: "央视", ContentID: "2024078201", LiveID: "600001859", Defn: "fhd"},
 	{Slug: "cctv2", Name: "CCTV-2 财经", Group: "央视", ContentID: "2024075401", LiveID: "600001800", Defn: "fhd"},
@@ -82,6 +84,7 @@ var channelBySlug = func() map[string]*Channel {
 	return m
 }()
 
+// FindChannel returns a channel by slug.
 func FindChannel(slug string) *Channel {
 	return channelBySlug[strings.ToLower(strings.TrimSpace(slug))]
 }

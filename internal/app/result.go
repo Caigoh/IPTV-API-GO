@@ -19,7 +19,7 @@ func isStreamURL(u string) bool {
 
 // scanResult reconstructs statistics for an existing result file on startup.
 func scanResult(cfg *config.Config) model.ResultStats {
-	path := cfg.FinalTXTPath()
+	path := cfg.ResultTXTPath()
 	st, err := os.Stat(path)
 	if err != nil {
 		return scanM3U(cfg)
@@ -79,7 +79,7 @@ func scanResult(cfg *config.Config) model.ResultStats {
 }
 
 func scanM3U(cfg *config.Config) model.ResultStats {
-	path := cfg.FinalM3UPath()
+	path := cfg.ResultM3UPath()
 	st, err := os.Stat(path)
 	if err != nil {
 		return model.ResultStats{}

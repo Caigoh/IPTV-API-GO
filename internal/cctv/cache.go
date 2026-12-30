@@ -6,6 +6,7 @@ import (
 	"sync"
 )
 
+// segmentCache is a size-bounded in-memory LRU for TS/segment bytes.
 type segmentCache struct {
 	mu       sync.Mutex
 	maxBytes int64
@@ -27,7 +28,11 @@ func newSegmentCache(maxMB int) *segmentCache {
 	if maxMB < 0 {
 		maxMB = 0
 	}
-	return &segmentCache{maxBytes: int64(maxMB) << 20, items: map[string]*list.Element{}, lru: list.New()}
+	return &segmentCache{
+		maxBytes: int64(maxMB) << 20,
+		items:    map[string]*list.Element{},
+		lru:      list.New(),
+	}
 }
 
 func (c *segmentCache) get(key string) (*segItem, bool) {
@@ -68,6 +73,7 @@ func (c *segmentCache) put(key string, data []byte, headers http.Header) {
 	c.curBytes += item.size
 }
 
+// Stats returns count, size_mb, hit_rate, hits and misses for /health and /diag.
 func (c *segmentCache) Stats() (count int, sizeMB float64, hitRate float64, hits, misses int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

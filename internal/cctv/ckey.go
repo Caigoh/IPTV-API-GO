@@ -1,3 +1,6 @@
+// Package cctv implements a native Go Yangshipin (央视频) live gateway:
+// channel catalog, bkliveinfo signed requests, playlist rewriting, segment
+// proxying with an in-memory LRU cache, and the legacy-compatible HTTP API.
 package cctv
 
 import (
@@ -147,6 +150,7 @@ func ckGuard(ts int64, guid string) string {
 	return strings.ToUpper(hex.EncodeToString(enc))
 }
 
+// GenerateCKey creates a signed cKey for bkliveinfo.
 func GenerateCKey(channelID int) CKey {
 	ts := nowTime().Unix()
 	guid := hex.EncodeToString(randBytes(16))
@@ -157,13 +161,18 @@ func GenerateCKey(channelID int) CKey {
 	body = append(body, be32(ckPlatform)...)
 	body = append(body, be32(0)...)
 	body = append(body, be32(uint32(ts))...)
-	for _, s := range []string{"dcgh", "_zj1A5Gh6QYcxWjIUGos2w==", ckAppVer, fmt.Sprintf("%d", channelID), guid} {
+	for _, s := range []string{
+		"dcgh", "_zj1A5Gh6QYcxWjIUGos2w==", ckAppVer, fmt.Sprintf("%d", channelID), guid,
+	} {
 		body = append(body, lp(s)...)
 	}
 	body = append(body, be32(1)...)
 	body = append(body, be32(1)...)
 	body = append(body, lp(uid)...)
-	for _, s := range []string{"nil", "57eab0c4-2c58-44c6-8ae9-dd2757525dc5", "nil", "v0.1.000", "com.cctv.yangshipin.app.iphone", fmt.Sprintf("%d", ckPlatform), "ex_json_bus", "ex_json_vs", guard} {
+	for _, s := range []string{
+		"nil", "57eab0c4-2c58-44c6-8ae9-dd2757525dc5", "nil", "v0.1.000",
+		"com.cctv.yangshipin.app.iphone", fmt.Sprintf("%d", ckPlatform), "ex_json_bus", "ex_json_vs", guard,
+	} {
 		body = append(body, lp(s)...)
 	}
 	pkt := append([]byte{byte(len(body) >> 8), byte(len(body))}, body...)

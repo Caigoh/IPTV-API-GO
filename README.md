@@ -1,18 +1,19 @@
 # IPTV-API-GO
 
-纯 Go 重写的独立 IPTV 直播源聚合服务：采集订阅 / 本地源 / 白名单 → 协议与来源偏好过滤 → 测速与清晰度筛选 → 输出 M3U / TXT / EPG，并在**同一个 Go 二进制、同一个容器、同一组端口**里提供 Web 管理面板、播放接口与央视频网关。
+纯 Go 重写的 IPTV 直播源聚合服务：采集订阅 / 本地源 / 白名单 → 协议与来源偏好过滤 → 测速与清晰度筛选 → 分档输出 M3U / TXT / EPG，并在**同一个 Go 二进制、同一个容器、同一个端口**里提供 Web 管理面板、播放接口与央视频网关。
 
-> 脱离原 Python 主线独立迭代的新仓库：主服务、面板、调度、央视频全部自研为可复用 Go 模块，不含 Python / Node / ffmpeg / nginx / gunicorn / Flask 等外部运行时；后续上游有好的实现，按本仓库模块结构借鉴重写。
+> 这是一个独立迭代的 Go 实现：主服务、面板、调度、央视频网关均为原生 Go 模块，不依赖 Python / Node / nginx / gunicorn / Flask 等运行时。配置格式兼容旧版 `IPTV-API` 部署，可直接复用已有 `config/` 目录。
 
 ## 特点
 
-- **一个静态二进制、一个端口**：面板、M3U/TXT/EPG、央视频网关全部在同进程 `8080` 上（H68K 映射 `21029:8080`）；央视频统一放在 `/ysp/` 路径下。
-- **零第三方依赖**：只用 Go 标准库，直接交叉编译到 H68K（linux/arm64）。
-- **配置兼容旧部署**：继续读取 `config.ini` + `user_config.ini`、模板、别名、白名单、订阅、本地源、EPG 等，直接复用旧 `config/` 目录；面板配置项覆盖旧版完整 schema。
-- **IPv4 / IPv6 与来源偏好**：支持 `ipv_type`（all/ipv4/ipv6）过滤、`ipv_type_prefer`（ipv4/ipv6/auto 多选）与 `origin_type_prefer`（local/subscribe）分桶排序，`ipv6_support` 可强制按 IPv6 偏好处理。
-- **央视频不再盲信白名单**：`whitelist.txt` 中的 `/ysp/<slug>.m3u8`（兼容旧 `:8768/<slug>.m3u8`）会被识别为内置央视频候选，按 `cctv_health_check` 走网关可用性检测（播放列表 + 首片），失败自动剔除；普通白名单保持跳过测速并置顶。
-- **面板内嵌**：`web/static` 用 `go:embed` 编进二进制；「央视频」标签页仍在主面板内，展示全部接口地址、当前相关设置与 64 路频道状态，支持单频道实测、复制地址、原始诊断。
-- **内存可控**：容器限制 `1.5 CPU / 512 MiB`；央视频分片内存 LRU 缓存默认上限 `32MB`（`cctv_cache_mb` / `CCTV_CACHE_MB` 可调），无分片落盘；输出目录与 `/tmp` 走 tmpfs，不额外磨损 eMMC。容器日志驱动 `none`。
+- **一个静态二进制、一个端口**：面板、M3U/TXT/EPG、央视频网关全部在同进程 `8080` 上；央视频统一放在 `/ysp/` 路径下。
+- **零第三方 Go 依赖**：只用 Go 标准库，便于交叉编译和静态部署。
+- **配置兼容旧部署**：读取 `config.ini` + `user_config.ini`、频道模板、别名、白名单、订阅、本地源、EPG 等文件。
+- **IPv4 / IPv6 三选一**：`ipv_type` 支持 `all`（自动，IPv4/IPv6 均可）、`ipv4`（仅 IPv4）、`ipv6`（仅 IPv6）；另有 `ipv_type_prefer` 与 `origin_type_prefer` 控制同档结果排序。
+- **分档输出**：按分辨率划分超清 / 高清 / 标清，可配置为原样合并（`off`）、频道名后缀（`suffix`，如 `CCTV-1 [超清]`）或按档分组（`group`，如 `央视·超清`）；每个档位条目只包含同档线路，避免不同清晰度混切。测速时同步解析 HLS 主列表的 `BANDWIDTH` 与 `CODECS` 作为码率/编码参考。
+- **央视频网关**：`whitelist.txt` 里的 `/ysp/<slug>.m3u8`（兼容旧 `:8768/<slug>.m3u8`）会识别为内置央视频候选，经网关可用性检测后置顶；网关提供 64 路频道、分片内存 LRU 缓存、失败退避。
+- **面板概览化**：主面板内嵌「央视频」标签页，只展示频道数、异常数、缓存命中率、运行时间、全频道订阅地址、频道状态与诊断事件，不再堆叠大量接口复制卡片。
+- **内存可控**：央视频分片缓存默认上限 `32MB`（`cctv_cache_mb` / `CCTV_CACHE_MB` 可调），无分片落盘；输出目录可挂 tmpfs，日志可关闭落盘。
 
 ## 架构一览
 
@@ -23,94 +24,111 @@ internal/cron         5 段 Cron 解析与 Next()（零依赖）
 internal/model        频道 / 候选 / 结果 / 运行状态模型
 internal/iptype       URL 主机 IPv4/IPv6 分类、DNS 缓存、本机 IPv6 连通性探测
 internal/sources      模板、别名/正则、local/whitelist/blacklist、订阅 M3U/TXT 解析
-internal/probe        线路探测：HLS 主/子列表、首分片测速、广告过滤、HLS 清晰度
+internal/probe        线路探测：HLS 主/子列表、首分片测速、广告过滤、清晰度/码率/编码解析
 internal/epg          epg.txt → 拉取 XMLTV → 过滤模板频道 → 合并写出 epg.gz
-internal/engine       采集 → 央视频可用性检测 → 测速过滤 → 协议/来源偏好排序 → 原子写出
+internal/engine       采集 → 央视频可用性检测 → 测速过滤 → 偏好排序 → 分档输出 → 原子写出
 internal/cctv         纯 Go 央视频：cKey 签名、bkliveinfo、64 频道、m3u8 改写、分片代理、
                       内存 LRU 缓存、失败指数退避、/ysp/* 统一路径、面板 Overview/Check/Diag
 internal/app          调度器、更新状态机、资源采样、日志、事件、配置保存合并
 internal/panel        net/http 面板 API、Cookie 登录、静态 UI、M3U/TXT/EPG 与 /ysp 挂载
 web/static            面板前端（内嵌二进制）
-docs/                 架构与使用/迁移说明
+docs/                 架构与使用说明
 ```
 
-数据流：`模板(user_demo.txt)+别名 → 白名单/本地/订阅/历史候选 → 央视频候选网关预检 → 去重与频道级测速 → 清晰度/速度阈值过滤 → IP 类型/来源偏好分桶排序 → 每频道截断 → 原子写入 output/result.txt 与 result.m3u → 可选重建 epg.gz`。
+数据流：`模板(user_demo.txt)+别名 → 白名单/本地/订阅/历史候选 → 央视频候选网关预检 → 去重与频道级测速 → 清晰度/速度阈值过滤 → IP 类型/来源偏好分桶排序 → 档位归类（超清/高清/标清）→ 每频道截断 → 原子写入 output/result.txt 与 result.m3u → 可选重建 epg.gz`。
 
-央视频数据流：`电视请求 /ysp/<slug>.m3u8 → 生成 cKey 调 bkliveinfo 取 1080p 地址（失败按 5/10/20/40 秒退避，不反复刷上游）→ 改写 m3u8 为 /ysp/proxy.ts?=... → 电视请求分片 → 代理上游 CDN + 内存 LRU 缓存`。
+央视频数据流：`播放器请求 /ysp/<slug>.m3u8 → 生成 cKey 调 bkliveinfo 取 1080p 地址（失败按 5/10/20/40 秒退避）→ 改写 m3u8 为 /ysp/proxy.ts?... → 播放器请求分片 → 代理上游 CDN + 内存 LRU 缓存`。
 
 ## 快速开始
 
-### Docker 部署（H68K 单容器）
+### Docker 部署（单容器）
 
-仓库根目录 [`docker-compose.h68k.yml`](docker-compose.h68k.yml) 直接复用旧部署的 `config/` 目录，不需要挂载央视频脚本或数据目录：
+仓库根目录 [`docker-compose.yml`](docker-compose.yml) 会复用同目录下的 `config/`：
 
 ```bash
-cd /mnt/mmcblk1p4/Configs/IPTV-API
-PANEL_PASSWORD='你的面板密码' docker compose -f docker-compose.h68k.yml up -d --build
+mkdir -p config
+PANEL_PASSWORD='你的面板密码' docker compose up -d --build
 ```
 
-默认端口：只需 `21029 -> 8080`，面板、M3U/TXT/EPG 与央视频 `/ysp/*` 全部共用 21029。
-容器限制 `cpus: 1.5`、`mem_limit: 512m`、`memswap_limit: 512m`、`pids_limit: 128`，日志驱动 `none`，输出目录 tmpfs。
+默认映射 `8080 -> 8080`，可用 `IPTV_PORT` 改宿主机端口。面板、M3U/TXT/EPG 与央视频 `/ysp/*` 全部共用这一个端口。
 
 ### 本地构建与测试
 
 ```bash
 go test ./...
-CCTV_LIVE=1 go test ./internal/cctv -run 'TestLive' -v   # 真实请求 bkliveinfo/CDN，需可直连外网
 go build -trimpath -o iptv-go ./cmd/iptv-go
-PANEL_PASSWORD=你的密码 APP_WORKDIR=/path/to/workdir PORT=8080 ./iptv-go
 ```
 
-工作目录结构：
+交叉编译示例：
 
-```
-workdir/
-├── config/          # 现有配置与源文件（可直接复用旧部署）
-│   ├── config.ini
-│   ├── user_config.ini       # 面板保存的覆盖项
-│   ├── demo.txt / user_demo.txt
-│   ├── alias.txt local.txt subscribe.txt whitelist.txt blacklist.txt epg.txt
-└── output/          # result.txt / result.m3u / epg.gz / logs/
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o iptv-go-linux-amd64 ./cmd/iptv-go
 ```
 
-## 入口与接口（全部同一个端口，以 192.168.2.1:21029 为例）
+## 入口与接口（全部同一个端口）
 
-- 面板：`http://192.168.2.1:21029/`
-- M3U：`http://192.168.2.1:21029/m3u`
-- TXT：`http://192.168.2.1:21029/txt`
-- EPG：`http://192.168.2.1:21029/epg/epg.gz`
-- 央视频全频道：`http://192.168.2.1:21029/ysp/all.m3u`
-- 央视频单频道：`http://192.168.2.1:21029/ysp/<slug>.m3u8`（如 `http://192.168.2.1:21029/ysp/cctv1.m3u8`）
-- 央视频健康 / 诊断：`http://192.168.2.1:21029/ysp/health`、`http://192.168.2.1:21029/ysp/diag`
-- 面板央视频 API：`/api/ysp/overview`、`/api/ysp/check?slug=cctv1`、`/api/ysp/diag`
+以 `http://<host>:8080` 为例：
 
-面板顶部标签页（概览、配置、央视频、源与模板、日志、设置）与旧版保持一致；概览「电视播放地址」同时展示央视频全部接口，配置页覆盖旧版完整可调项（含 IPv4/IPv6 过滤与偏好）。接口清单见 [docs/USAGE.md](docs/USAGE.md)。
+- 面板：`http://<host>:8080/`
+- M3U：`http://<host>:8080/m3u`
+- TXT：`http://<host>:8080/txt`
+- EPG：`http://<host>:8080/epg/epg.gz`
+- 央视频全频道：`http://<host>:8080/ysp/all.m3u`
+- 央视频单频道：`http://<host>:8080/ysp/<slug>.m3u8`（如 `/ysp/cctv1.m3u8`）
+- 央视频健康 / 诊断：`http://<host>:8080/ysp/health`、`http://<host>:8080/ysp/diag`
 
-## 环境变量
+## 分档输出配置
 
-| 变量 | 默认值 | 说明 |
-| --- | --- | --- |
-| `APP_WORKDIR` | `/iptv-go` | 工作目录，config/output 从这里解析 |
-| `CONFIG_DIR` / `OUTPUT_DIR` | `<workdir>/config` / `<workdir>/output` | 可单独覆盖 |
-| `PORT` / `HTTP_ADDR` | `8080` / `:端口` | 面板、播放接口与央视频网关共用监听 |
-| `PANEL_PASSWORD` | 无（本地兜底 `iptv-go`） | 面板初始密码；面板修改后写入 `config/.panel_password` |
-| `CCTV_PUBLIC_URL` | 配置 `public_url` + `/ysp`；未配置时按请求 Host | 展示给播放器的央视频地址前缀 |
-| `CCTV_CACHE_MB` | `32`（或配置 `cctv_cache_mb`） | 分片内存 LRU 缓存上限（MB），`0` 关闭缓存 |
-| `CCTV_EPG_URL` | 配置 `public_url` + `/epg/epg.gz` | `/ysp/all.m3u` 头部的 `x-tvg-url` |
+在面板「配置」页或 `user_config.ini` 中设置：
 
-`CCTV_PORT` 已废弃：央视频网关默认内嵌主进程，不再单独监听 8768。
+| 配置项 | 默认值 | 说明 |
+|---|---|---|
+| `output_tier_mode` | `off` | `off` 原样合并；`suffix` 输出 `频道名 [超清/高清/标清]`；`group` 按 `原分组·超清/高清/标清` 分组 |
+| `tier_uhd_resolution` | `1920x1080` | 超清档最低分辨率 |
+| `tier_hd_resolution` | `1280x720` | 高清档最低分辨率，低于该值归为标清 |
+| `output_urls_limit` | `10` | 每个档位条目最多保留的线路数 |
 
-## 状态与后续
+每个档位条目只包含同档线路，不会把超清和标清混在同一个条目里让播放器逐个试。
 
-- [x] Go 核心重写、配置兼容、面板 API 兼容、真实配置冒烟
-- [x] 央视频纯 Go 重写：bkliveinfo cKey 签名、64 频道、m3u8 代理、分片内存 LRU
-- [x] 央视频并回主端口 `/ysp/` 统一路径、概览展示央视频接口、面板央视频页补齐接口与设置展示
-- [x] IPv4/IPv6 类型过滤与偏好、来源偏好、快速/全量测速目标、同 Host 共用测速、`sort_by` 三键排序、失败不退化的央视频检测
-- [x] 单容器单端口镜像：纯 Go 二进制，移除 Python/Node/ffmpeg 依赖
-- [ ] 后续：下载加速/分片预取、更细的可调设置热生效（分片缓存大小等需重启项）
+## 配置项
 
-部署切换、回滚步骤见 [docs/USAGE.md](docs/USAGE.md)；给后续 AI 开发者的约束见 [AGENTS.md](AGENTS.md)。
+完整配置项由 `GET /api/config` 动态返回，面板按 schema 自动渲染。常用项：
 
-## License
+- 更新：`open_update`、`update_mode`（`interval`/`time`/`cron`）、`update_interval`、`update_times`、`update_cron`、`update_startup`
+- 测速：`open_speed_test`、`speed_test_mode`（`quick`/`full`）、`open_full_speed_test`、`speed_test_limit`、`performance_mode`、`min_speed`、`min_resolution`、`max_resolution`
+- 协议：`ipv_type`（`all`/`ipv4`/`ipv6`）、`ipv_type_prefer`、`origin_type_prefer`
+- 输出：`output_urls_limit`、`output_tier_mode`、`tier_uhd_resolution`、`tier_hd_resolution`、`sort_by`、`open_m3u_result`、`open_url_info`
+- 央视频：`cctv_cache_mb`、`cctv_health_check`
+- 路径：`public_url`、`source_file`、`final_file`、`logo_url`
 
-AGPL-3.0-or-later。面板前端静态资源沿用自旧 Caigoh/iptv-api 项目；央视频实现已在本仓库用 Go 重写，不包含任何旧闭源脚本。
+## 央视频网关
+
+`/ysp/` 全部挂在主端口下，公共访问、不需要面板登录：
+
+- `/ysp/`：网关首页
+- `/ysp/all.m3u`：全频道订阅列表
+- `/ysp/<slug>.m3u8`：单频道 HLS 播放列表
+- `/ysp/proxy.ts?url=...`：分片代理与内存缓存
+- `/ysp/health`：健康信息
+- `/ysp/diag`：诊断信息
+
+面板「央视频」标签页展示频道数、异常频道、缓存命中率、运行时间、全频道订阅地址、频道状态列表、最近事件与原始诊断。
+
+## 项目引用与致谢
+
+本项目在设计与兼容性上参考了以下项目和公开资料：
+
+- [Guovin/iptv-api](https://github.com/Guovin/iptv-api)：原版 IPTV-API 的配置项命名、频道模板/结果格式（`user_demo.txt`、`result.txt`、`result.m3u`）与更新调度思路参考；本项目为独立纯 Go 重写，不包含其 Python 代码。
+- 央视频网关参考公开的央视频客户端协议字段与 HLS 播放列表格式实现，未引入第三方 Go 库。
+- 台标前缀默认值沿用历史配置兼容值，可在 `logo_url` 中替换为任意台标库。
+
+如果发现遗漏的引用，欢迎提 Issue 补充。
+
+## 路线图
+
+- [x] 单二进制、单端口内嵌面板与央视频网关
+- [x] IPv4 / IPv6 / 自动三选一
+- [x] 测速并发优化与启动更新期间快照兜底
+- [x] 超清 / 高清 / 标清分档输出（后缀 / 分组两种方案）
+- [ ] 服务端流代理 + 内存分片缓冲 + 同档多源热备切换
+- [ ] 可选的 ffmpeg 服务端转码组合（统一分辨率/码率/编码/帧率）

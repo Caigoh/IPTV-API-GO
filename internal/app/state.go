@@ -10,6 +10,7 @@ import (
 	"github.com/Caigoh/IPTV-API-GO/internal/model"
 )
 
+// State builds the JSON payload for GET /api/state.
 func (a *App) State(base string) map[string]any {
 	cfg := a.Config()
 	if base == "" {
@@ -64,6 +65,7 @@ func (a *App) State(base string) map[string]any {
 	}
 }
 
+// LogFile maps panel log tab names to files.
 func (a *App) LogFile(name string) string {
 	dir := a.Config().LogDir()
 	switch name {
@@ -78,6 +80,7 @@ func (a *App) LogFile(name string) string {
 	}
 }
 
+// TailLines returns up to n last lines of path.
 func TailLines(path string, n int) (string, bool) {
 	if n <= 0 {
 		n = 300

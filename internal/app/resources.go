@@ -58,6 +58,7 @@ func processCPUUsec() (uint64, bool) {
 	if err != nil {
 		return 0, false
 	}
+	// comm may contain spaces; split after the last ')'.
 	idx := strings.LastIndex(string(data), ")")
 	if idx < 0 {
 		return 0, false
@@ -68,6 +69,7 @@ func processCPUUsec() (uint64, bool) {
 	}
 	ut, _ := strconv.ParseUint(fields[11], 10, 64)
 	st, _ := strconv.ParseUint(fields[12], 10, 64)
+	// Linux USER_HZ is 100 on all supported targets.
 	return (ut + st) * 10000, true
 }
 

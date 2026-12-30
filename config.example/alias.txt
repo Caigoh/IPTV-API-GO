@@ -1,0 +1,4 @@
+# 模板名,别名1,别名2,re:正则
+CCTV-1,CCTV1,re:(?i)^\s*CCTV[-\s_]*0?1(?!\+)\b
+CCTV-6,CCTV6,re:(?i)^\s*CCTV[-\s_]*0?6\b
+浙江卫视,ZJTV,浙江

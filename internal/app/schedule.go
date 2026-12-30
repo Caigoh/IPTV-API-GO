@@ -17,6 +17,7 @@ func locationOf(cfg *config.Config) *time.Location {
 	return loc
 }
 
+// computeNext returns the next scheduled run strictly after now.
 func computeNext(cfg *config.Config, now time.Time) time.Time {
 	loc := locationOf(cfg)
 	local := now.In(loc)
@@ -44,7 +45,7 @@ func computeNext(cfg *config.Config, now time.Time) time.Time {
 		if !best.IsZero() {
 			return best
 		}
-	default:
+	default: // interval
 		hours := cfg.Int("update_interval")
 		if hours <= 0 {
 			hours = 12
@@ -74,6 +75,7 @@ func parseTimes(s string) [][2]int {
 	return out
 }
 
+// NextScheduleText is used by logs and diagnostics.
 func (a *App) NextScheduleText() string {
 	a.mu.Lock()
 	next := a.schedNext

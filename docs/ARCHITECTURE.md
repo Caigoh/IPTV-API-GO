@@ -1,0 +1,45 @@
+# 架构说明
+
+## 目标
+
+1. **单进程单端口**：面板、输出文件、央视频网关在同一进程内提供，避免多容器/多端口维护成本。
+2. **配置兼容旧部署**：读取旧 `config/` 目录（`config.ini`、`user_config.ini`、模板、别名、订阅、白名单等），迁移时不用重写源列表。
+3. **可复用模块**：采集、探测、EPG、央视频、面板、调度按 `internal/*` 分包，方便单独测试和替换。
+4. **低资源占用**：纯 Go 标准库；输出可写 tmpfs；央视频缓存放内存并有上限；日志可关闭落盘。
+
+## 更新流水线
+
+`internal/engine`：
+
+1. 读取并合并配置、模板、别名。
+2. 采集本地源、白名单、订阅源、历史结果；去重后生成频道候选。
+3. 白名单中的央视频地址（`/ysp/<slug>.m3u8` 或旧 `:8768/<slug>.m3u8`）转为 `Source="cctv"` 内置候选，更新时调用网关做播放列表/首分片检测；失败剔除，连续失败触发熔断/退避。
+4. 普通候选按 `ipv_type` 过滤，按频道并发测速（全局探测信号量限制总并发）；测速同时解析 HLS 主列表的分辨率、`BANDWIDTH` 和 `CODECS`。
+5. 按速率、分辨率阈值过滤；按 `ipv_type_prefer` / `origin_type_prefer` 分桶排序；白名单与央视频置顶。
+6. 按 `tier_uhd_resolution` / `tier_hd_resolution` 给每条线路标注超清 / 高清 / 标清。
+7. 调用 `writeOutputs` 按 `output_tier_mode` 输出 TXT / M3U：
+   - `off`：保持原样；
+   - `suffix`：按档拆成 `频道名 [超清/高清/标清]`，`tvg-id`/`tvg-name` 保留原频道名，保证 EPG 匹配；
+   - `group`：按 `原分组·档位` 建立分组，频道名不变。
+8. 原子写入结果与 `config/.snapshot/` 快照；输出文件不存在时 `/m3u`、`/txt` 自动读快照，避免更新期间 404。
+9. 可选构建 EPG `output/epg.gz`。
+
+## 央视频网关
+
+`internal/cctv` 提供：
+
+- `catalog.go`：64 路频道目录。
+- `ckey.go` / `client.go`：签名与上游 bkliveinfo 请求。
+- `playlist.go`：播放列表改写为本地代理分片地址。
+- `proxy.go` / `cache.go`：分片代理与内存 LRU 缓存。
+- `gateway.go` / `service.go`：频道状态、失败指数退避、统一 `/ysp/` 路由与健康检查。
+- `handlers.go`：网关首页、`all.m3u`、单频道 m3u8、health、diag、proxy 等处理。
+
+## 面板
+
+`internal/panel` 使用 `net/http`：Cookie 会话、静态资源内嵌、配置 schema API、文件编辑、日志读取、更新/重启触发、央视频概览/诊断/检测 API。前端位于 `web/static`：`app.js` 负责主面板，`ysp.js` 负责央视频概览，`index.html` 内嵌两个脚本。
+
+## 后续演进
+
+- 服务端流代理：内存分片缓冲、同档位多源热备、分片边界切换。
+- 可选转码组合：统一分辨率、码率、编码、帧率后再输出；作为可选方案，默认不开启。
