@@ -19,7 +19,7 @@ import (
 	"github.com/Caigoh/IPTV-API-GO/internal/model"
 )
 
-const Version = "1.2.2"
+const Version = "1.2.3"
 
 type App struct {
 	WorkDir string

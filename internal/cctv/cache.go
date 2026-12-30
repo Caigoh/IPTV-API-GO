@@ -47,6 +47,13 @@ func (c *segmentCache) get(key string) (*segItem, bool) {
 	return nil, false
 }
 
+func (c *segmentCache) has(key string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.items[key]
+	return ok
+}
+
 func (c *segmentCache) put(key string, data []byte, headers http.Header) {
 	if c.maxBytes <= 0 || int64(len(data)) > c.maxBytes/2 {
 		return

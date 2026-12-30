@@ -1,7 +1,6 @@
 package cctv
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"sort"
@@ -10,7 +9,7 @@ import (
 	"time"
 )
 
-const gatewayVersion = "go-1.2.2"
+const gatewayVersion = "go-1.2.3"
 
 type chanState struct {
 	ch        *Channel
@@ -24,6 +23,15 @@ type chanState struct {
 	mode      string
 	failCount int
 	retryAt   time.Time
+
+	// refresh.go cached state
+	info            *PlayInfo
+	infoAt          time.Time
+	infoShift       bool
+	verifiedBase    string
+	verifiedAt      time.Time
+	activeUntil     time.Time
+	refresherActive bool
 }
 
 // Gateway is the native Go Yangshipin HTTP handler. It is reusable standalone
@@ -38,11 +46,13 @@ type Gateway struct {
 	segClient *http.Client
 	states    map[string]*chanState
 
-	segMu      sync.Mutex
-	segHeaders map[string]map[string]string
-	segAlts    map[string][]string
-	hostBad    map[string]time.Time
-	mountPath  string
+	segMu       sync.Mutex
+	segHeaders  map[string]map[string]string
+	segAlts     map[string][]string
+	segNext     map[string]string
+	prefetching map[string]chan struct{}
+	hostBad     map[string]time.Time
+	mountPath   string
 
 	logMu   sync.Mutex
 	logRing []string
@@ -51,15 +61,17 @@ type Gateway struct {
 // NewGateway builds a gateway handler with an in-memory segment cache.
 func NewGateway(port int, publicURL, epgURL string, cacheMB int) *Gateway {
 	g := &Gateway{
-		port:       port,
-		publicURL:  strings.TrimRight(publicURL, "/"),
-		epgURL:     epgURL,
-		cache:      newSegmentCache(cacheMB),
-		started:    time.Now(),
-		states:     map[string]*chanState{},
-		segHeaders: map[string]map[string]string{},
-		segAlts:    map[string][]string{},
-		hostBad:    map[string]time.Time{},
+		port:        port,
+		publicURL:   strings.TrimRight(publicURL, "/"),
+		epgURL:      epgURL,
+		cache:       newSegmentCache(cacheMB),
+		started:     time.Now(),
+		states:      map[string]*chanState{},
+		segHeaders:  map[string]map[string]string{},
+		segAlts:     map[string][]string{},
+		segNext:     map[string]string{},
+		prefetching: map[string]chan struct{}{},
+		hostBad:     map[string]time.Time{},
 	}
 	for i := range Catalog {
 		ch := &Catalog[i]
@@ -136,110 +148,6 @@ func (g *Gateway) mediaHeaders(extra map[string]string) map[string]string {
 	return h
 }
 
-func (g *Gateway) fetchFresh(ctx context.Context, ch *Channel) (raw, finalURL string, headers map[string]string, alts []string, err error) {
-	var lastErr error
-	// Legacy 1080p path retries bkliveinfo and switches to a 20s timeshift
-	// request after a 403; live and playback CDN pools differ, so this is the
-	// key fallback when the live edge rejects this egress IP.
-	timeshift := false
-	for round := 0; round < 4; round++ {
-		if round > 0 {
-			select {
-			case <-ctx.Done():
-				return "", "", nil, nil, ctx.Err()
-			case <-time.After(200 * time.Millisecond):
-			}
-		}
-		playbackTime := 0
-		if timeshift || round > 0 {
-			playbackTime = int(time.Now().Unix()) - 20
-			timeshift = true
-		}
-		info, e := FetchPlayInfo(ctx, ch, playbackTime)
-		if e != nil {
-			lastErr = e
-			continue
-		}
-		for _, u := range g.orderURLs(info.URLs) {
-			body, fu, e := g.fetchMediaPlaylist(ctx, u, info.Headers, 0)
-			if e != nil {
-				lastErr = e
-				continue
-			}
-			if e = g.verifyFirstSegment(ctx, body, fu, info.Headers); e != nil {
-				lastErr = fmt.Errorf("upstream segment: %w", e)
-				continue
-			}
-			return body, fu, info.Headers, info.URLs, nil
-		}
-		if lastErr != nil && (strings.Contains(lastErr.Error(), "403") || strings.Contains(lastErr.Error(), "upstream segment")) {
-			timeshift = true
-		}
-	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("没有可用上游地址")
-	}
-	return "", "", nil, nil, fmt.Errorf("upstream unavailable: %w", lastErr)
-}
-
-func (g *Gateway) getPlaylist(ctx context.Context, st *chanState) (string, string, error) {
-	st.mu.Lock()
-	raw, base, fetched, retryAt, lastErrOld := st.raw, st.base, st.fetchTime, st.retryAt, st.lastErr
-	st.mu.Unlock()
-	if raw != "" && time.Since(fetched) < 3*time.Second {
-		return raw, base, nil
-	}
-	if !retryAt.IsZero() && time.Now().Before(retryAt) {
-		if raw != "" {
-			return raw, base, nil
-		}
-		if lastErrOld != "" {
-			return "", "", fmt.Errorf("%s", lastErrOld)
-		}
-		return "", "", fmt.Errorf("上游暂时不可用，稍后重试")
-	}
-	st.refreshMu.Lock()
-	defer st.refreshMu.Unlock()
-	st.mu.Lock()
-	raw, base, fetched, retryAt = st.raw, st.base, st.fetchTime, st.retryAt
-	st.mu.Unlock()
-	if raw != "" && time.Since(fetched) < 3*time.Second {
-		return raw, base, nil
-	}
-	if !retryAt.IsZero() && time.Now().Before(retryAt) {
-		if raw != "" {
-			return raw, base, nil
-		}
-		return "", "", fmt.Errorf("%s", lastErrOld)
-	}
-	raw, base, headers, alts, err := g.fetchFresh(ctx, st.ch)
-	now := time.Now()
-	if err == nil {
-		st.mu.Lock()
-		st.raw, st.base, st.fetchTime, st.lastOK, st.lastErr, st.mode = raw, base, now, now, "", "go-bkliveinfo"
-		st.failCount, st.retryAt = 0, time.Time{}
-		st.mu.Unlock()
-		g.rememberHeaders(base, raw, headers, alts)
-		g.logf("%s 刷新成功", st.ch.Slug)
-		return raw, base, nil
-	}
-	st.mu.Lock()
-	st.lastErr = err.Error()
-	st.failCount++
-	wait := time.Duration(5<<minInt(st.failCount-1, 3)) * time.Second
-	if wait > 40*time.Second {
-		wait = 40 * time.Second
-	}
-	st.retryAt = now.Add(wait)
-	oldRaw, oldBase := st.raw, st.base
-	st.mu.Unlock()
-	g.logf("%s 刷新失败（%v 后重试）: %v", st.ch.Slug, wait, err)
-	if oldRaw != "" {
-		return oldRaw, oldBase, nil
-	}
-	return "", "", err
-}
-
 func minInt(a, b int) int {
 	if a < b {
 		return a
@@ -296,4 +204,13 @@ func (g *Gateway) orderURLs(urls []string) []string {
 		return !g.hostIsBad(hostOnly(out[i])) && g.hostIsBad(hostOnly(out[j]))
 	})
 	return out
+}
+
+func stringsContainsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
 }

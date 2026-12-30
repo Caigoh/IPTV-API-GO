@@ -193,7 +193,9 @@ func (g *Gateway) rememberHeaders(base, raw string, headers map[string]string, p
 	if len(g.segHeaders) > 4096 {
 		g.segHeaders = map[string]map[string]string{}
 		g.segAlts = map[string][]string{}
+		g.segNext = map[string]string{}
 	}
+	var segs []string
 	for _, line := range strings.Split(raw, "\n") {
 		s := strings.TrimSpace(line)
 		if s == "" || strings.HasPrefix(s, "#") {
@@ -203,6 +205,7 @@ func (g *Gateway) rememberHeaders(base, raw string, headers map[string]string, p
 		if abs == "" {
 			continue
 		}
+		segs = append(segs, abs)
 		g.segHeaders[abs] = segmentRequestHeaders(base, abs, headers)
 		if len(altOrigins) > 0 && urlOrigin(abs) == baseOrigin {
 			u, err := url.Parse(abs)
@@ -221,6 +224,9 @@ func (g *Gateway) rememberHeaders(base, raw string, headers map[string]string, p
 			}
 			g.segAlts[abs] = list
 		}
+	}
+	for i := 0; i+1 < len(segs); i++ {
+		g.segNext[segs[i]] = segs[i+1]
 	}
 }
 

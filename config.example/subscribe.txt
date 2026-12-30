@@ -1,1 +1,16 @@
 # 每行一个 M3U/TXT 订阅链接
+# 默认只保留国内频道为主、更新较活跃的公开社区源，统一使用 GitHub 官方 raw 链接。
+# 社区源内容由各自作者维护，如个别源失效或变慢，可在面板或直接编辑本文件后重试。
+
+# 综合直播源（CCTV / 卫视 / 地方台）
+https://raw.githubusercontent.com/suxuang/myIPTV/main/ipv4.m3u
+https://raw.githubusercontent.com/best-fan/iptv-sources/master/cn_all.m3u8
+https://raw.githubusercontent.com/vbskycn/iptv/master/tv/iptv4.m3u
+
+# 精简约 200-600 条线路的国内源，更新较快
+https://raw.githubusercontent.com/Kimentanm/aptv/master/m3u/iptv.m3u
+https://raw.githubusercontent.com/bjzhou/iptv-collector/output/iptv.m3u
+https://raw.githubusercontent.com/imDazui/Tvlist-awesome-m3u-m3u8/master/m3u/%E5%9B%BD%E5%86%85.m3u
+
+# 央视/地方台补充源
+https://raw.githubusercontent.com/peterhchina/iptv/master/CNTV-V4.m3u

@@ -10,8 +10,8 @@
 - **零第三方 Go 依赖**：只用 Go 标准库，便于交叉编译和静态部署。
 - **配置兼容旧部署**：读取 `config.ini` + `user_config.ini`、频道模板、别名、白名单、订阅、本地源、EPG 等文件。
 - **IPv4 / IPv6 三选一**：`ipv_type` 支持 `all`（自动，IPv4/IPv6 均可）、`ipv4`（仅 IPv4）、`ipv6`（仅 IPv6）；另有 `ipv_type_prefer` 与 `origin_type_prefer` 控制同档结果排序。
-- **分档输出**：按分辨率划分超清 / 高清 / 标清，可配置为原样合并（`off`）、频道名后缀（`suffix`，如 `CCTV-1 [超清]`）或按档分组（`group`，如 `央视·超清`）；每个档位条目只包含同档线路，避免不同清晰度混切。测速时同步解析 HLS 主列表的 `BANDWIDTH` 与 `CODECS` 作为码率/编码参考。
-- **央视频网关**：`whitelist.txt` 里的 `/ysp/<slug>.m3u8`（兼容旧 `:8768/<slug>.m3u8`）会识别为内置央视频候选，经网关可用性检测后置顶；网关提供 64 路频道、分片内存 LRU 缓存、失败退避。
+- **分档输出**：按分辨率划分超清 / 高清 / 标清，默认不启用分档、原样合并（`off`），也可开启频道名后缀（`suffix`，如 `CCTV-1 [超清]`）或按档分组（`group`，如 `央视·超清`）；每个档位条目只包含同档线路，避免不同清晰度混切。测速时同步解析 HLS 主列表的 `BANDWIDTH` 与 `CODECS` 作为码率/编码参考。
+- **央视频网关**：`whitelist.txt` 里的 `/ysp/<slug>.m3u8`（兼容旧 `:8768/<slug>.m3u8`）会识别为内置央视频候选，经网关可用性检测后置顶；网关提供 64 路频道、分片内存 LRU 缓存、失败退避，播放列表采用后台保活刷新 + 分段边下边播 + 下一分片内存预取，降低切台和轮询等待。
 - **面板概览化**：主面板内嵌「央视频」标签页，只展示频道数、异常数、缓存命中率、运行时间、全频道订阅地址、频道状态与诊断事件，不再堆叠大量接口复制卡片。
 - **内存可控**：央视频分片缓存默认上限 `32MB`（`cctv_cache_mb` / `CCTV_CACHE_MB` 可调），无分片落盘；输出目录可挂 tmpfs，日志可关闭落盘。
 
@@ -84,7 +84,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ipt
 
 | 配置项 | 默认值 | 说明 |
 |---|---|---|
-| `output_tier_mode` | `suffix` | `off` 原样合并；`suffix` 输出 `频道名 [超清/高清/标清]`；`group` 按 `原分组·超清/高清/标清` 分组 |
+| `output_tier_mode` | `off` | `off` 不启用（原样合并）；`suffix` 输出 `频道名 [超清/高清/标清]`；`group` 按 `原分组·超清/高清/标清` 分组 |
 | `tier_uhd_resolution` | `1920x1080` | 超清档最低分辨率 |
 | `tier_hd_resolution` | `1280x720` | 高清档最低分辨率，低于该值归为标清 |
 | `output_urls_limit` | `10` | 每个档位条目最多保留的线路数 |
@@ -135,3 +135,17 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ipt
 - [x] 超清 / 高清 / 标清分档输出（后缀 / 分组两种方案）
 - [ ] 服务端流代理 + 内存分片缓冲 + 同档多源热备切换
 - [ ] 可选的 ffmpeg 服务端转码组合（统一分辨率/码率/编码/帧率）
+
+## 默认订阅源
+
+`config.example/subscribe.txt` 默认只保留以国内频道为主的 7 个公开社区源，全部使用 GitHub 官方 `raw.githubusercontent.com` 链接，不再使用 jsDelivr 等镜像 CDN，也去掉了港澳台和轮播分类：
+
+- [suxuang/myIPTV](https://github.com/suxuang/myIPTV)
+- [best-fan/iptv-sources](https://github.com/best-fan/iptv-sources)
+- [vbskycn/iptv](https://github.com/vbskycn/iptv)
+- [Kimentanm/aptv](https://github.com/Kimentanm/aptv)
+- [bjzhou/iptv-collector](https://github.com/bjzhou/iptv-collector)
+- [imDazui/Tvlist-awesome-m3u-m3u8](https://github.com/imDazui/Tvlist-awesome-m3u-m3u8)
+- [peterhchina/iptv](https://github.com/peterhchina/iptv)
+
+这些都是第三方社区维护的公开直播源，稳定性由各仓库作者决定；可直接编辑 `config/subscribe.txt` 增删。

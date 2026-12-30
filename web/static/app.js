@@ -101,7 +101,7 @@ const KEY_LABELS = {
 const ENUM_LABELS = {
   ipv_type: { all: "自动（IPv4/IPv6）", ipv4: "仅 IPv4", ipv6: "仅 IPv6" },
   speed_test_mode: { quick: "快速测速", full: "全量测速" },
-  output_tier_mode: { off: "原样合并", suffix: "频道名分档", group: "分组分档" },
+  output_tier_mode: { off: "不启用（原样合并）", suffix: "频道名分档", group: "分组分档" },
   performance_mode: { auto: "自动", powersave: "省电", balance: "平衡", fast: "高速" },
   update_mode: { interval: "按间隔小时", time: "按每天时间点", cron: "Cron 表达式" },
 };
@@ -109,10 +109,10 @@ const ENUM_LABELS = {
 const SCHEME_OPTIONS = [
   {
     value: "off",
-    title: "原样合并",
-    tag: "兼容旧播放器",
-    desc: "不拆分档位，频道下保留所有线路。",
-    preview: "CCTV-1 → 超清 / 高清 / 标清线路都在这一个频道里",
+    title: "不启用",
+    tag: "默认",
+    desc: "不启用分档，保持原样合并，频道下保留所有线路。",
+    preview: "CCTV-1 → 原样输出，不改动播放列表结构",
   },
   {
     value: "suffix",
@@ -168,7 +168,7 @@ const HIDDEN_CONFIG_KEYS = new Set([
   "source_file", "final_file", "time_zone", "service_port", "open_service",
 ]);
 
-let schemeMode = "suffix";
+let schemeMode = "off";
 
 const LOG_NAMES = { log: "运行日志", result: "结果日志", speed: "测速日志", unmatch: "未匹配频道" };
 
@@ -575,7 +575,7 @@ function renderSchemePicker() {
   const picker = $("#schemePicker");
   if (!picker) return;
   const schema = ui.schema;
-  const saved = (schema.items.find((i) => i.key === "output_tier_mode") || {}).value || "suffix";
+  const saved = (schema.items.find((i) => i.key === "output_tier_mode") || {}).value || "off";
   picker.innerHTML = "";
   SCHEME_OPTIONS.forEach((opt) => {
     const btn = document.createElement("button");
@@ -609,7 +609,7 @@ function updateSchemeHint(saved) {
   }
   if (hint) {
     hint.textContent = schemeMode === "off"
-      ? "原样合并：不改动旧播放列表结构，适合老电视或旧客户端。"
+      ? "不启用分档：保持原样合并，不改动旧播放列表结构。"
       : (schemeMode === "suffix"
         ? "频道名分档：每个档位一个频道条目，改完保存后自动重新生成。"
         : "分组分档：频道名不变，按档位拆成独立分组，EPG 匹配最稳。");
@@ -626,7 +626,7 @@ function renderConfig() {
   sectionsWrap.innerHTML = "";
   advWrap.innerHTML = "";
   const byKey = new Map(schema.items.map((i) => [i.key, i]));
-  schemeMode = ((byKey.get("output_tier_mode") || {}).value) || "suffix";
+  schemeMode = ((byKey.get("output_tier_mode") || {}).value) || "off";
   renderSchemePicker();
   SCHEME_KEYS.forEach((key) => {
     if (byKey.has(key)) schemeFields.appendChild(fieldControl(byKey.get(key)));
