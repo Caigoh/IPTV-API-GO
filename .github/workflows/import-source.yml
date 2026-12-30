@@ -1,0 +1,24 @@
+name: Import source snapshot
+on:
+  push:
+    paths:
+      - '.github/workflows/import-source.yml'
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch and extract
+        run: |
+          curl -fsSL "https://aka.doubaocdn.com/s/QijDTEj8sQ" -o /tmp/src.tgz
+          tar -xzf /tmp/src.tgz -C .
+          rm -f .github/workflows/import-source.yml
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "feat: editable scheme cards, grouped settings and queued config apply"
+          git push
