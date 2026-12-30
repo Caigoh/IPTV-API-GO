@@ -1,0 +1,16 @@
+# build artifacts
+/iptv-go
+/iptv-go-*
+*.exe
+*.test
+# runtime data / secrets
+/output/
+/config/
+.env
+*.tmp
+.panel_password
+.session_secret
+# editor/os
+.DS_Store
+.idea/
+.vscode/
