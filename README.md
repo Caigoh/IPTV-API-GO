@@ -119,8 +119,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ipt
 本项目在设计与兼容性上参考了以下项目和公开资料：
 
 - [Guovin/iptv-api](https://github.com/Guovin/iptv-api)：原版 IPTV-API 的配置项命名、频道模板/结果格式（`user_demo.txt`、`result.txt`、`result.m3u`）与更新调度思路参考；本项目为独立纯 Go 重写，不包含其 Python 代码。
-- 央视频网关参考公开的央视频客户端协议字段与 HLS 播放列表格式实现，未引入第三方 Go 库。
-- 台标前缀默认值沿用历史配置兼容值，可在 `logo_url` 中替换为任意台标库。
+- **ysp-live（Gary's Club，v20261203）**：央视频网关的频道目录、cKey 签名、bkliveinfo 取流与代理播放列表思路参考该公开脚本；本项目将其协议逻辑重写为纯 Go 模块（`internal/cctv`），不包含原 Python 脚本。原脚本作者社区：<https://t.me/garysclub>。
+- 台标前缀默认值沿用历史配置兼容值，可在 `logo_url` 中替换为任意台标库（如 [fanmingming/live](https://github.com/fanmingming/live) 等公开台标库）。
 
 如果发现遗漏的引用，欢迎提 Issue 补充。
 
