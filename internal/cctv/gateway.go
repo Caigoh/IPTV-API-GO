@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const gatewayVersion = "go-1.2.1"
+const gatewayVersion = "go-1.2.2"
 
 type chanState struct {
 	ch        *Channel
@@ -65,41 +65,10 @@ func NewGateway(port int, publicURL, epgURL string, cacheMB int) *Gateway {
 		ch := &Catalog[i]
 		g.states[ch.Slug] = &chanState{ch: ch, mode: "idle"}
 	}
-	g.client = &http.Client{
-		Timeout: 15 * time.Second,
-		Transport: &http.Transport{
-			Proxy:                 nil,
-			MaxIdleConns:          64,
-			MaxIdleConnsPerHost:   8,
-			IdleConnTimeout:       60 * time.Second,
-			ResponseHeaderTimeout: 10 * time.Second,
-		},
-		CheckRedirect: checkMediaRedirect,
-	}
-	// Segmentation CDN rejects segment requests reusing the playlist's
-	// keep-alive connection with 403; use a dedicated no-keepalive client.
-	g.segClient = &http.Client{
-		Timeout: 15 * time.Second,
-		Transport: &http.Transport{
-			Proxy:                 nil,
-			DisableKeepAlives:     true,
-			TLSHandshakeTimeout:   6 * time.Second,
-			ResponseHeaderTimeout: 10 * time.Second,
-		},
-		CheckRedirect: checkMediaRedirect,
-	}
+	g.client = newPlaylistClient()
+	g.segClient = newSegmentClient()
 	g.logf("央视频 Go 网关启动：%d 路频道，分片缓存 %dMB", len(Catalog), cacheMB)
 	return g
-}
-
-func checkMediaRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) >= 5 {
-		return fmt.Errorf("too many redirects")
-	}
-	if !IsValidMediaURL(req.URL.String()) {
-		return fmt.Errorf("redirect target not allowed")
-	}
-	return nil
 }
 
 func (g *Gateway) logf(format string, args ...any) {
@@ -154,9 +123,10 @@ func (g *Gateway) baseFor(r *http.Request) string {
 
 func (g *Gateway) mediaHeaders(extra map[string]string) map[string]string {
 	h := map[string]string{
-		"User-Agent": "qqlive",
-		"Referer":    "https://live.cctv.cn/",
-		"Accept":     "*/*",
+		"User-Agent":      "qqlive",
+		"Referer":         "https://live.cctv.cn/",
+		"Accept":          "*/*",
+		"Accept-Encoding": "identity",
 	}
 	for k, v := range extra {
 		if v != "" {
@@ -168,15 +138,24 @@ func (g *Gateway) mediaHeaders(extra map[string]string) map[string]string {
 
 func (g *Gateway) fetchFresh(ctx context.Context, ch *Channel) (raw, finalURL string, headers map[string]string, alts []string, err error) {
 	var lastErr error
-	for round := 0; round < 2; round++ {
+	// Legacy 1080p path retries bkliveinfo and switches to a 20s timeshift
+	// request after a 403; live and playback CDN pools differ, so this is the
+	// key fallback when the live edge rejects this egress IP.
+	timeshift := false
+	for round := 0; round < 4; round++ {
 		if round > 0 {
 			select {
 			case <-ctx.Done():
 				return "", "", nil, nil, ctx.Err()
-			case <-time.After(150 * time.Millisecond):
+			case <-time.After(200 * time.Millisecond):
 			}
 		}
-		info, e := FetchPlayInfo(ctx, ch, 0)
+		playbackTime := 0
+		if timeshift || round > 0 {
+			playbackTime = int(time.Now().Unix()) - 20
+			timeshift = true
+		}
+		info, e := FetchPlayInfo(ctx, ch, playbackTime)
 		if e != nil {
 			lastErr = e
 			continue
@@ -187,13 +166,20 @@ func (g *Gateway) fetchFresh(ctx context.Context, ch *Channel) (raw, finalURL st
 				lastErr = e
 				continue
 			}
+			if e = g.verifyFirstSegment(ctx, body, fu, info.Headers); e != nil {
+				lastErr = fmt.Errorf("upstream segment: %w", e)
+				continue
+			}
 			return body, fu, info.Headers, info.URLs, nil
+		}
+		if lastErr != nil && (strings.Contains(lastErr.Error(), "403") || strings.Contains(lastErr.Error(), "upstream segment")) {
+			timeshift = true
 		}
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("没有可用上游地址")
 	}
-	return "", "", nil, nil, lastErr
+	return "", "", nil, nil, fmt.Errorf("upstream unavailable: %w", lastErr)
 }
 
 func (g *Gateway) getPlaylist(ctx context.Context, st *chanState) (string, string, error) {

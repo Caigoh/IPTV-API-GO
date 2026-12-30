@@ -29,6 +29,7 @@ internal/epg          epg.txt → 拉取 XMLTV → 过滤模板频道 → 合并
 internal/engine       采集 → 央视频可用性检测 → 测速过滤 → 偏好排序 → 分档输出 → 原子写出
 internal/cctv         纯 Go 央视频：cKey 签名、bkliveinfo、64 频道、m3u8 改写、分片代理、
                       内存 LRU 缓存、失败指数退避、/ysp/* 统一路径、面板 Overview/Check/Diag
+internal/certpool     内嵌标准 CA 根证书（x509 fallback roots），最小容器里也能稳定走 HTTPS
 internal/app          调度器、更新状态机、资源采样、日志、事件、配置保存合并
 internal/panel        net/http 面板 API、Cookie 登录、静态 UI、M3U/TXT/EPG 与 /ysp 挂载
 web/static            面板前端（内嵌二进制）
@@ -37,7 +38,7 @@ docs/                 架构与使用说明
 
 数据流：`模板(user_demo.txt)+别名 → 白名单/本地/订阅/历史候选 → 央视频候选网关预检 → 去重与频道级测速 → 清晰度/速度阈值过滤 → IP 类型/来源偏好分桶排序 → 档位归类（超清/高清/标清）→ 每频道截断 → 原子写入 output/result.txt 与 result.m3u → 可选重建 epg.gz`。
 
-央视频数据流：`播放器请求 /ysp/<slug>.m3u8 → 生成 cKey 调 bkliveinfo 取 1080p 地址（失败按 5/10/20/40 秒退避）→ 改写 m3u8 为 /ysp/proxy.ts?... → 播放器请求分片 → 代理上游 CDN + 内存 LRU 缓存`。
+央视频数据流：`播放器请求 /ysp/<slug>.m3u8 → 生成 cKey 调 bkliveinfo 取 1080p 地址 → 拉取并校验播放列表/首分片 → 直连 CDN 返回 403 时自动切换 playbacktime=now-20 的时移线路重试（与原版 ysp-live 一致）→ 改写 m3u8 为 /ysp/proxy.ts?... → 播放器请求分片 → 代理上游 CDN + 内存 LRU 缓存`。
 
 ## 快速开始
 
@@ -113,6 +114,8 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ipt
 - `/ysp/diag`：诊断信息
 
 面板「央视频」标签页展示频道数、异常频道、缓存命中率、运行时间、全频道订阅地址、频道状态列表、最近事件与原始诊断。
+
+请求层按原版 `ysp-live` 的行为对齐：`qqlive` 请求头、`Referer: https://live.cctv.cn/`、HLS 播放列表 `Accept`、`UID` 签名头保持原样大小写、跨域重定向自动剥离签名头、IPv4 优先 DNS、HTTP/1.1 有界连接池、分片连接不复用播放列表连接、首分片 403 校验与备用线路回退；二进制内嵌 CA 根证书作为 TLS 兜底，避免最小根文件系统缺少 `ca-certificates` 时直接 TLS 失败。
 
 ## 项目引用与致谢
 

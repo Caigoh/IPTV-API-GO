@@ -74,7 +74,7 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request) {
 			th = g.mediaHeaders(nil)
 		}
 		for k, v := range th {
-			req.Header.Set(k, v)
+			setWireHeader(req, k, v)
 		}
 		if rangeHdr != "" {
 			req.Header.Set("Range", rangeHdr)

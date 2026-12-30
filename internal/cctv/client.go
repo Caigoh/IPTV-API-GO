@@ -24,7 +24,11 @@ type PlayInfo struct {
 	Defn    string
 }
 
-var bkClient = &http.Client{Timeout: 8 * time.Second}
+var bkClient = &http.Client{
+	Timeout:       8 * time.Second,
+	Transport:     newCCTVTransport(true),
+	CheckRedirect: cctvRedirectPolicy,
+}
 
 // FetchPlayInfo requests bkliveinfo with a fresh signed cKey.
 func FetchPlayInfo(ctx context.Context, ch *Channel, playbackTime int) (*PlayInfo, error) {
@@ -74,59 +78,88 @@ func FetchPlayInfo(ctx context.Context, ch *Channel, playbackTime int) (*PlayInf
 	q.Set("fntick", strconv.FormatInt(key.TS, 10))
 	q.Set("flowid", key.FlowID)
 	q.Set("playbacktime", strconv.Itoa(playbackTime))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, bkLiveInfoURL+"?"+q.Encode(), nil)
-	if err != nil {
-		return nil, err
+	apiURL := bkLiveInfoURL + "?" + q.Encode()
+	var body []byte
+	var lastErr error
+	// Legacy bk_playurls retries a network failure once after 100ms.
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		req, e := http.NewRequestWithContext(attemptCtx, http.MethodGet, apiURL, nil)
+		if e != nil {
+			cancel()
+			return nil, e
+		}
+		req.Header.Set("User-Agent", "qqlive")
+		req.Header.Set("Referer", "https://live.cctv.cn/")
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Accept-Encoding", "identity")
+		req.Header.Set("Connection", "keep-alive")
+		resp, e := bkClient.Do(req)
+		if e != nil {
+			cancel()
+			lastErr = e
+			continue
+		}
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		cancel()
+		if resp.StatusCode != 200 {
+			return nil, fmt.Errorf("bkliveinfo HTTP %d", resp.StatusCode)
+		}
+		if readErr != nil {
+			lastErr = readErr
+			continue
+		}
+		body = data
+		lastErr = nil
+		break
 	}
-	req.Header.Set("User-Agent", "qqlive")
-	req.Header.Set("Accept", "application/json")
-	resp, err := bkClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("bkliveinfo HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, err
+	if lastErr != nil {
+		return nil, lastErr
 	}
 	var raw map[string]any
 	if err := json.Unmarshal(body, &raw); err != nil {
 		return nil, fmt.Errorf("bkliveinfo JSON 解析失败: %w", err)
 	}
-	if code, _ := raw["iretcode"].(float64); int(code) != 0 {
+	if code, ok := jsonNumber(raw["iretcode"]); !ok || code != 0 {
 		return nil, fmt.Errorf("iretcode=%v %v", raw["iretcode"], raw["errinfo"])
 	}
 	var urls []string
 	if s, ok := raw["playurl"].(string); ok && s != "" {
 		urls = append(urls, s)
 	}
-	switch bu := raw["backurl_list"].(type) {
+	bu := raw["backurl_list"]
+	if bu == nil {
+		bu = raw["backurlList"]
+	}
+	if bu == nil {
+		bu = raw["backurl"]
+	}
+	switch v := bu.(type) {
 	case []any:
-		for _, it := range bu {
-			switch v := it.(type) {
+		for _, it := range v {
+			switch item := it.(type) {
 			case string:
-				urls = append(urls, v)
+				urls = append(urls, item)
 			case map[string]any:
 				for _, k := range []string{"url", "playurl"} {
-					if s, ok := v[k].(string); ok && s != "" {
-						urls = append(urls, s)
+					if str, ok := item[k].(string); ok && str != "" {
+						urls = append(urls, str)
 						break
 					}
 				}
 			}
 		}
 	case string:
-		for _, s := range strings.FieldsFunc(bu, func(r rune) bool { return r == ';' || r == ',' }) {
-			urls = append(urls, strings.TrimSpace(s))
-		}
-	default:
-		for _, k := range []string{"backurlList", "backurl"} {
-			if s, ok := raw[k].(string); ok && s != "" {
-				urls = append(urls, strings.Split(s, ";")...)
-			}
+		for _, str := range strings.FieldsFunc(v, func(r rune) bool { return r == ';' || r == ',' }) {
+			urls = append(urls, strings.TrimSpace(str))
 		}
 	}
 	seen := map[string]bool{}
@@ -184,4 +217,19 @@ func isPrintableASCII(s string) bool {
 		}
 	}
 	return true
+}
+
+func jsonNumber(v any) (int, bool) {
+	switch n := v.(type) {
+	case float64:
+		return int(n), true
+	case string:
+		i, err := strconv.Atoi(strings.TrimSpace(n))
+		return i, err == nil
+	case json.Number:
+		i, err := n.Int64()
+		return int(i), err == nil
+	default:
+		return 0, false
+	}
 }

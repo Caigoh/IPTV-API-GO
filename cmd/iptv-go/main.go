@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Caigoh/IPTV-API-GO/internal/app"
+	_ "github.com/Caigoh/IPTV-API-GO/internal/certpool"
 	"github.com/Caigoh/IPTV-API-GO/internal/config"
 	"github.com/Caigoh/IPTV-API-GO/internal/panel"
 )
