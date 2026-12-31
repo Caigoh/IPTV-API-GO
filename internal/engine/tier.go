@@ -79,10 +79,10 @@ func containsAny(s string, subs ...string) bool {
 	return false
 }
 
-// tierMode returns the normalized output scheme: off | suffix | group.
+// tierMode returns the normalized output scheme: off | lines | suffix | group.
 func tierMode(cfg *config.Config) string {
 	switch strings.ToLower(strings.TrimSpace(cfg.Get("output_tier_mode"))) {
-	case "suffix", "group":
+	case "lines", "suffix", "group":
 		return strings.ToLower(strings.TrimSpace(cfg.Get("output_tier_mode")))
 	default:
 		return "off"
@@ -101,4 +101,30 @@ func tierSuffix(name, label string) string {
 		return name + " " + label
 	}
 	return name + " [" + label + "]"
+}
+
+// pickTierLines picks the best candidate of each quality tier (UHD, HD, SD)
+// so a channel can expose the three qualities as ordered lines while keeping
+// its original name and EPG id.
+func pickTierLines(items []*model.Candidate, limit int) []*model.Candidate {
+	if limit < 1 {
+		limit = 3
+	}
+	out := make([]*model.Candidate, 0, 3)
+	for _, tier := range tierOrder {
+		for _, c := range items {
+			t := c.Tier
+			if t == "" {
+				t = TierSD
+			}
+			if t == tier {
+				out = append(out, c)
+				break
+			}
+		}
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out
 }

@@ -152,6 +152,22 @@ func buildOutputEntries(cfg *config.Config, tmpl *model.Template) []outEntry {
 	mode := tierMode(cfg)
 	var out []outEntry
 	switch mode {
+	case "lines":
+		for _, ch := range tmpl.Channels {
+			if len(ch.Results) == 0 {
+				continue
+			}
+			items := pickTierLines(ch.Results, 3)
+			if len(items) == 0 {
+				continue
+			}
+			out = append(out, outEntry{
+				Name:    ch.Name,
+				TvgName: ch.Name,
+				Group:   ch.Group,
+				Results: items,
+			})
+		}
 	case "suffix":
 		for _, ch := range tmpl.Channels {
 			if len(ch.Results) == 0 {

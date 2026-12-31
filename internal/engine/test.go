@@ -243,10 +243,14 @@ func (e *Engine) testChannel(ctx context.Context, cfg *config.Config, ch *model.
 	if target < 1 {
 		target = 10
 	}
-	if len(all) > target {
-		all = all[:target]
+	if tierMode(cfg) == "lines" {
+		ch.Results = pickTierLines(all, target)
+	} else {
+		if len(all) > target {
+			all = all[:target]
+		}
+		ch.Results = all
 	}
-	ch.Results = all
 	summary := "无"
 	if len(all) > 0 {
 		parts := make([]string, 0, len(all))

@@ -101,7 +101,7 @@ const KEY_LABELS = {
 const ENUM_LABELS = {
   ipv_type: { all: "自动（IPv4/IPv6）", ipv4: "仅 IPv4", ipv6: "仅 IPv6" },
   speed_test_mode: { quick: "快速测速", full: "全量测速" },
-  output_tier_mode: { off: "不启用（原样合并）", suffix: "频道名分档", group: "分组分档" },
+  output_tier_mode: { off: "不启用（原样合并）", lines: "三档做线路", suffix: "频道名分档", group: "分组分档" },
   performance_mode: { auto: "自动", powersave: "省电", balance: "平衡", fast: "高速" },
   update_mode: { interval: "按间隔小时", time: "按每天时间点", cron: "Cron 表达式" },
 };
@@ -113,6 +113,13 @@ const SCHEME_OPTIONS = [
     tag: "默认",
     desc: "不启用分档，保持原样合并，频道下保留所有线路。",
     preview: "CCTV-1 → 原样输出，不改动播放列表结构",
+  },
+  {
+    value: "lines",
+    title: "三档做线路",
+    tag: "同频道",
+    desc: "频道名不变，超清 / 高清 / 标清各选一条最佳线路，作为同一频道里的 3 条线路。",
+    preview: "CCTV-1 → 线路1 超清 · 线路2 高清 · 线路3 标清",
   },
   {
     value: "suffix",
@@ -608,11 +615,13 @@ function updateSchemeHint(saved) {
     badge.className = "pill " + (changed ? "busy" : "ok");
   }
   if (hint) {
-    hint.textContent = schemeMode === "off"
-      ? "不启用分档：保持原样合并，不改动旧播放列表结构。"
-      : (schemeMode === "suffix"
-        ? "频道名分档：每个档位一个频道条目，改完保存后自动重新生成。"
-        : "分组分档：频道名不变，按档位拆成独立分组，EPG 匹配最稳。");
+    const hints = {
+      off: "不启用分档：保持原样合并，不改动旧播放列表结构。",
+      lines: "三档做线路：频道名不变，超清 / 高清 / 标清各选一条线路放进同一个频道，换线路即可切画质。",
+      suffix: "频道名分档：每个档位一个频道条目，切换线路时不会混到别的清晰度。",
+      group: "分组分档：频道名不变，按档位拆成独立分组，EPG 匹配最稳。",
+    };
+    hint.textContent = hints[schemeMode] || hints.off;
   }
 }
 

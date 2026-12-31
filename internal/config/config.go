@@ -63,7 +63,7 @@ var Defs = []ItemDef{
 	{Key: "origin_type_prefer", Kind: "multi", Default: "", Choices: []string{"local", "subscribe"}, Desc: "结果偏好的接口来源顺序；不选表示不指定来源，按测速结果排序", Common: false},
 	{Key: "sort_by", Kind: "multi", Default: "speed,resolution", Choices: []string{"speed", "delay", "resolution"}, Desc: "结果排序依据：speed 速率、delay 延迟、resolution 分辨率", Common: true},
 	{Key: "output_urls_limit", Kind: "int", Default: "10", Unit: "条/频道", Desc: "每个频道最多写入结果的线路数", Common: true},
-	{Key: "output_tier_mode", Kind: "enum", Default: "off", Choices: []string{"off", "suffix", "group"}, Desc: "分档输出方案：off 不启用（原样合并）；suffix 每档输出为「频道名 [超清/高清/标清]」；group 按「原分组·超清/高清/标清」分组输出", Common: true},
+	{Key: "output_tier_mode", Kind: "enum", Default: "off", Choices: []string{"off", "lines", "suffix", "group"}, Desc: "分档输出方案：off 不启用（原样合并）；lines 同频道三档线路（超清/高清/标清各选一条作为线路）；suffix 每档输出为「频道名 [超清/高清/标清]」；group 按「原分组·超清/高清/标清」分组输出", Common: true},
 	{Key: "tier_uhd_resolution", Kind: "text", Default: "1920x1080", Desc: "超清档最低分辨率，格式 宽x高", Common: true},
 	{Key: "tier_hd_resolution", Kind: "text", Default: "1280x720", Desc: "高清档最低分辨率，低于该值归为标清", Common: true},
 	{Key: "open_local", Kind: "boolean", Default: "True", Desc: "读取 config/local.txt 本地源", Common: true},
@@ -453,7 +453,7 @@ func Validate(values map[string]string) (map[string]string, error) {
 	if !validRes(merged["tier_uhd_resolution"]) || !validRes(merged["tier_hd_resolution"]) {
 		return nil, fmt.Errorf("分档分辨率格式应为 宽x高，例如 1920x1080")
 	}
-	if err := enumCheck("output_tier_mode", "off", "suffix", "group"); err != nil {
+	if err := enumCheck("output_tier_mode", "off", "lines", "suffix", "group"); err != nil {
 		return nil, err
 	}
 	for _, k := range []string{"speed_test_limit", "speed_test_timeout", "request_timeout", "output_urls_limit", "service_port", "local_num", "subscribe_num", "urls_limit", "speed_test_target", "quick_test_target", "stream_screenshot_timeout", "stream_screenshot_width", "rtmp_idle_timeout", "rtmp_max_streams", "cctv_cache_mb"} {
