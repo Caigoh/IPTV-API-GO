@@ -27,7 +27,7 @@ PANEL_PASSWORD='你的面板密码' docker compose up -d --build
 - **测速**：`open_speed_test`、`speed_test_mode`、`open_full_speed_test`、`speed_test_limit`、`min_speed`、`min_resolution`、`max_resolution`。
 - **分档输出**：
   - `output_tier_mode=off`：保持旧版行为，频道所有线路合并输出。
-  - `output_tier_mode=lines`：频道名不变，每个频道按超清 / 高清 / 标清各选一条最佳线路，作为同一频道里的 3 条线路（播放器线路列表里换线路即可切画质）。
+  - `output_tier_mode=lines`：频道名不变，优先按超清 / 高清 / 标清各选一条最佳线路放进同一频道，最多 3 条；某档没有可用线路时用其余最佳线路补齐（播放器线路列表里换线路即可切线路）。为避免被全局最低分辨率过滤后只剩超清一档，该模式不套用 `min_resolution` 下限，但仍遵守 `max_resolution` 与速度阈值。
   - `output_tier_mode=suffix`：每个频道按档位拆成 `CCTV-1 [超清]`、`CCTV-1 [高清]`、`CCTV-1 [标清]`，每个条目只含同档线路。
   - `output_tier_mode=group`：按 `原分组·超清`、`原分组·高清`、`原分组·标清` 分组输出，频道名不变，适合需要保持频道名一致与 EPG 匹配的播放器。
   - `tier_uhd_resolution` 默认 `1920x1080`，`tier_hd_resolution` 默认 `1280x720`；低于高清档阈值的归为标清。

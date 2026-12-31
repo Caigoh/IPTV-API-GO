@@ -51,6 +51,19 @@ func (e *Engine) testAll(ctx context.Context, cfg *config.Config, tmpl *model.Te
 	if ts.quickTarget < 1 {
 		ts.quickTarget = 10
 	}
+	ts.wantTiers = tierMode(cfg) == "lines"
+	if ts.wantTiers {
+		// Keep probing a little longer until all three tiers are found or the
+		// candidate budget is consumed; otherwise quick test often stops after
+		// ten 1080p lines and never discovers HD/SD alternatives.
+		ts.linesCap = ts.quickTarget * 2
+		if ts.linesCap < 12 {
+			ts.linesCap = 12
+		}
+		if ts.linesCap > 24 {
+			ts.linesCap = 24
+		}
+	}
 	ts.full = cfg.Bool("open_full_speed_test") || strings.EqualFold(cfg.Get("speed_test_mode"), "full")
 	ts.speedTest = cfg.Bool("open_speed_test")
 	ts.minW, ts.minH, _ = config.ParseResolution(cfg.Get("min_resolution"))
@@ -78,6 +91,11 @@ func (e *Engine) testChannel(ctx context.Context, cfg *config.Config, ch *model.
 	primary := make([]*model.Candidate, 0, ts.quickTarget)
 	supply := make([]*model.Candidate, 0, 4)
 	tested, passed, failed := 0, 0, 0
+	var tierMask atomic.Int32
+	markTier := func(c *model.Candidate) {
+		assignTier(cfg, c)
+		addTierBit(&tierMask, tierBit(c.Tier))
+	}
 
 	// Special entries (built-in CCTV gateway and whitelist) are handled first
 	// and always placed ahead of normal sources.
@@ -94,11 +112,23 @@ func (e *Engine) testChannel(ctx context.Context, cfg *config.Config, ch *model.
 			c.OK = true
 			c.IPvType = "ipv4"
 			c.Resolution = "1920x1080"
+			markTier(c)
 			primary = append(primary, c)
 			passed++
 			continue
 		}
 		if c.Whitelist {
+			// Whitelisted lines skip speed filtering, but lines mode still
+			// needs their real resolution so they do not all fall back to the
+			// "标清" guess and crowd out real tiers.
+			if ts.wantTiers && ts.speedTest {
+				res := ts.probeHost(ctx, c)
+				if res.OK {
+					c.Width, c.Height, c.Resolution = res.Width, res.Height, res.Resolution
+					c.BitrateKbps, c.Codec, c.LatencyMs = res.BitrateKbps, res.Codec, res.LatencyMs
+				}
+			}
+			markTier(c)
 			primary = append(primary, c)
 			passed++
 			continue
@@ -123,7 +153,7 @@ func (e *Engine) testChannel(ctx context.Context, cfg *config.Config, ch *model.
 	// Speed-test candidates of a channel concurrently so dead sources do not
 	// serialize the whole channel into minutes. A global probe semaphore caps
 	// total socket concurrency across all channel workers.
-	if len(eligible) > 0 && (ts.full || len(primary) < ts.quickTarget) {
+	if len(eligible) > 0 && (ts.full || len(primary) < ts.quickTarget || (ts.wantTiers && tierMask.Load()&tierMaskAll != tierMaskAll)) {
 		tested = len(eligible)
 		cctx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -165,9 +195,26 @@ func (e *Engine) testChannel(ctx context.Context, cfg *config.Config, ch *model.
 						results <- outcome{idx: idx, c: c, skip: true}
 						return
 					}
-					if res.OK && !ts.filterFailed(cfg, c) {
-						if primaryN.Add(1) >= int32(ts.quickTarget) && !ts.full {
-							cancel()
+					if res.OK {
+						c.OK = true
+						c.Speed = res.Speed
+						c.Width, c.Height, c.Resolution = res.Width, res.Height, res.Resolution
+						c.BitrateKbps, c.Codec = res.BitrateKbps, res.Codec
+						c.LatencyMs = res.LatencyMs
+						assignTier(cfg, c)
+						if !ts.filterFailed(cfg, c) {
+							addTierBit(&tierMask, tierBit(c.Tier))
+							n := primaryN.Add(1)
+							if !ts.full {
+								if ts.wantTiers {
+									allTiers := tierMask.Load()&tierMaskAll == tierMaskAll
+									if (n >= int32(ts.quickTarget) && allTiers) || n >= int32(ts.linesCap) {
+										cancel()
+									}
+								} else if n >= int32(ts.quickTarget) {
+									cancel()
+								}
+							}
 						}
 					}
 					results <- outcome{idx: idx, c: c, res: res}
@@ -178,8 +225,15 @@ func (e *Engine) testChannel(ctx context.Context, cfg *config.Config, ch *model.
 			next := 0
 			for {
 				if !ts.full && primaryN.Load() >= int32(ts.quickTarget) {
-					close(jobs)
-					return
+					stop := true
+					if ts.wantTiers {
+						allTiers := tierMask.Load()&tierMaskAll == tierMaskAll
+						stop = allTiers || primaryN.Load() >= int32(ts.linesCap)
+					}
+					if stop {
+						close(jobs)
+						return
+					}
 				}
 				if next >= len(eligible) {
 					close(jobs)
@@ -218,6 +272,7 @@ func (e *Engine) testChannel(ctx context.Context, cfg *config.Config, ch *model.
 			c.Width, c.Height, c.Resolution = res.Width, res.Height, res.Resolution
 			c.BitrateKbps, c.Codec = res.BitrateKbps, res.Codec
 			c.LatencyMs = res.LatencyMs
+			assignTier(cfg, c)
 			if ts.filterFailed(cfg, c) {
 				if ts.openSupply {
 					c.Supply = true

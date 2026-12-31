@@ -2,6 +2,7 @@ package engine
 
 import (
 	"strings"
+	"sync/atomic"
 	"unicode"
 
 	"github.com/Caigoh/IPTV-API-GO/internal/config"
@@ -13,7 +14,32 @@ const (
 	TierUHD = "uhd"
 	TierHD  = "hd"
 	TierSD  = "sd"
+
+	tierMaskAll = 1 | 2 | 4
 )
+
+func tierBit(tier string) int32 {
+	switch tier {
+	case TierUHD:
+		return 1
+	case TierHD:
+		return 2
+	default:
+		return 4
+	}
+}
+
+func addTierBit(mask *atomic.Int32, bit int32) {
+	for {
+		old := mask.Load()
+		if old&bit != 0 {
+			return
+		}
+		if mask.CompareAndSwap(old, old|bit) {
+			return
+		}
+	}
+}
 
 var tierOrder = []string{TierUHD, TierHD, TierSD}
 
@@ -105,12 +131,16 @@ func tierSuffix(name, label string) string {
 
 // pickTierLines picks the best candidate of each quality tier (UHD, HD, SD)
 // so a channel can expose the three qualities as ordered lines while keeping
-// its original name and EPG id.
+// its original name and EPG id. When a channel has fewer than `limit` detected
+// tiers (many IPTV streams do not advertise resolution in their HLS metadata),
+// the remaining slots are filled with the next best lines so the channel still
+// carries up to three switchable lines.
 func pickTierLines(items []*model.Candidate, limit int) []*model.Candidate {
 	if limit < 1 {
 		limit = 3
 	}
-	out := make([]*model.Candidate, 0, 3)
+	out := make([]*model.Candidate, 0, limit)
+	used := make(map[*model.Candidate]bool, limit)
 	for _, tier := range tierOrder {
 		for _, c := range items {
 			t := c.Tier
@@ -119,11 +149,23 @@ func pickTierLines(items []*model.Candidate, limit int) []*model.Candidate {
 			}
 			if t == tier {
 				out = append(out, c)
+				used[c] = true
 				break
 			}
 		}
 		if len(out) >= limit {
 			break
+		}
+	}
+	if len(out) < limit {
+		for _, c := range items {
+			if used[c] {
+				continue
+			}
+			out = append(out, c)
+			if len(out) >= limit {
+				break
+			}
 		}
 	}
 	return out

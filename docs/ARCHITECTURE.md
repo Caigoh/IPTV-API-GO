@@ -19,7 +19,7 @@
 6. 按 `tier_uhd_resolution` / `tier_hd_resolution` 给每条线路标注超清 / 高清 / 标清。
 7. 调用 `writeOutputs` 按 `output_tier_mode` 输出 TXT / M3U：
    - `off`：保持原样；
-   - `lines`：频道名不变，同一频道内按超清 / 高清 / 标清各取一条最佳线路作为 3 条线路；
+   - `lines`：频道名不变，同一频道内优先按超清 / 高清 / 标清各取一条最佳线路，最多 3 条，档位不足时用其余最佳线路补齐（保留低分辨率档位，不套用 `min_resolution` 下限）；
    - `suffix`：按档拆成 `频道名 [超清/高清/标清]`，`tvg-id`/`tvg-name` 保留原频道名，保证 EPG 匹配；
    - `group`：按 `原分组·档位` 建立分组，频道名不变。
 8. 原子写入结果与 `config/.snapshot/` 快照；输出文件不存在时 `/m3u`、`/txt` 自动读快照，避免更新期间 404。

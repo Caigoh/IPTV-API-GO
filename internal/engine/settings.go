@@ -23,6 +23,8 @@ type testSettings struct {
 	originPref  []string
 	openSupply  bool
 	filterHost  bool
+	wantTiers   bool
+	linesCap    int
 	minW, minH  int
 	maxW, maxH  int
 	hostMu      sync.Mutex
@@ -80,11 +82,23 @@ func (e *Engine) runCCTVCheck(slug string) (bool, string) {
 	e.cctvMu.Lock()
 	if ok {
 		e.cctvFails = 0
-	} else {
+	} else if !cctvChannelScopedFailure(msg) {
 		e.cctvFails++
 	}
 	e.cctvMu.Unlock()
 	return ok, msg
+}
+
+// cctvChannelScopedFailure reports per-channel upstream restrictions (for
+// example copyright blocks or a single bad segment) that should not trip the
+// circuit breaker and suppress every other channel's gateway line.
+func cctvChannelScopedFailure(msg string) bool {
+	for _, sub := range []string{"iretcode=", "应版权方", "分片过小", "播放列表中没有分片地址", "未知频道"} {
+		if strings.Contains(msg, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 func hostOf(raw string) string {
@@ -208,8 +222,11 @@ func sortCandidates(list []*model.Candidate, sortBy string) {
 
 func (ts *testSettings) filterFailed(cfg *config.Config, c *model.Candidate) bool {
 	filterFailed := false
-	if c.Width > 0 && c.Height > 0 {
-		if ts.minW > 0 && ts.minH > 0 && (c.Width < ts.minW || c.Height < ts.minH) {
+	if cfg.Bool("open_filter_resolution") && c.Width > 0 && c.Height > 0 {
+		// lines mode deliberately keeps one line per quality tier, so the
+		// global minimum resolution lower bound would collapse every channel
+		// to 1080p-only. Max resolution and speed filters still apply.
+		if tierMode(cfg) != "lines" && ts.minW > 0 && ts.minH > 0 && (c.Width < ts.minW || c.Height < ts.minH) {
 			filterFailed = true
 		}
 		if ts.maxW > 0 && ts.maxH > 0 && (c.Width > ts.maxW || c.Height > ts.maxH) {
