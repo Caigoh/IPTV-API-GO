@@ -299,7 +299,9 @@ func (e *Engine) testChannel(ctx context.Context, cfg *config.Config, ch *model.
 		target = 10
 	}
 	if tierMode(cfg) == "lines" {
-		ch.Results = pickTierLines(all, target)
+		// Keep every viable candidate; output builds same-tier backup pools
+		// and only exposes up to three proxy lines per channel.
+		ch.Results = all
 	} else {
 		if len(all) > target {
 			all = all[:target]

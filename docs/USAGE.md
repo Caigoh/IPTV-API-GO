@@ -27,7 +27,7 @@ PANEL_PASSWORD='你的面板密码' docker compose up -d --build
 - **测速**：`open_speed_test`、`speed_test_mode`、`open_full_speed_test`、`speed_test_limit`、`min_speed`、`min_resolution`、`max_resolution`。
 - **分档输出**：
   - `output_tier_mode=off`：保持旧版行为，频道所有线路合并输出。
-  - `output_tier_mode=lines`：频道名不变，优先按超清 / 高清 / 标清各选一条最佳线路放进同一频道，最多 3 条；某档没有可用线路时用其余最佳线路补齐（播放器线路列表里换线路即可切线路）。为避免被全局最低分辨率过滤后只剩超清一档，该模式不套用 `min_resolution` 下限，但仍遵守 `max_resolution` 与速度阈值。
+  - `output_tier_mode=lines`：频道名不变，同一频道最多 3 条线路，地址分别是 `<public_url>/live/<频道>/uhd.m3u8`、`hd.m3u8`、`sd.m3u8`。所有线路由本机 `/live/` 代理接管：重写 HLS 播放列表与分片地址，不暴露上游原始链接；每档维护独立备用源池，播放列表或分片失败时只在本档位内切换并更新当前源，默认严格同档切换、不自动降级。有明确分辨率或 URL 提示时按真实档位取线；没有分辨率元数据的源（很多 IPTV 源不写 RESOLUTION）会按测速顺序拆成三档线路，每档共用同源候选池，不能保证其真实物理分辨率。某档没有可用线路时用其余最佳线路补齐。为避免被全局最低分辨率过滤后只剩超清一档，该模式不套用 `min_resolution` 下限，但仍遵守 `max_resolution` 与速度阈值。
   - `output_tier_mode=suffix`：每个频道按档位拆成 `CCTV-1 [超清]`、`CCTV-1 [高清]`、`CCTV-1 [标清]`，每个条目只含同档线路。
   - `output_tier_mode=group`：按 `原分组·超清`、`原分组·高清`、`原分组·标清` 分组输出，频道名不变，适合需要保持频道名一致与 EPG 匹配的播放器。
   - `tier_uhd_resolution` 默认 `1920x1080`，`tier_hd_resolution` 默认 `1280x720`；低于高清档阈值的归为标清。
@@ -44,6 +44,7 @@ PANEL_PASSWORD='你的面板密码' docker compose up -d --build
 
 - `GET /m3u`、`GET /txt`、`GET /content`、`GET /epg/epg.gz`
 - 央视频：`GET /ysp/`、`/ysp/all.m3u`、`/ysp/<slug>.m3u8`、`/ysp/health`、`/ysp/diag`、`/ysp/proxy.ts`
+- 线路代理接口（公开，无需登录；仅 `lines` 模式输出使用）：`GET /live/<频道slug>/<uhd|hd|sd>.m3u8` 返回重写后的 HLS 播放列表；播放列表中的分片和加密/初始化资源会改写为 `/live/seg?...` 与 `/live/res?...`；上游候选池和签名密钥保存在 `config/.snapshot/live.json`；分片/资源 URL 带 HMAC 签名，不能改写成任意地址，避免公开代理被当作 SSRF 入口。
 - 面板 API（需登录 Cookie）：`POST /api/login`、`GET /api/session`、`GET /api/state`、`GET|POST /api/config`、`POST /api/config/reset`、`GET /api/files`、`GET|POST /api/file`、`GET /api/logs?name=...&lines=...`、`POST /api/update`、`POST /api/restart`、`POST /api/password`、`GET /api/ysp/overview`、`GET /api/ysp/diag`、`GET /api/ysp/check?slug=...`
 
 ## 故障排查

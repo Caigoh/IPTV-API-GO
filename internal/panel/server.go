@@ -77,6 +77,8 @@ func (s *Server) routes() {
 		http.Redirect(w, r, "/ysp/", http.StatusFound)
 	})
 	s.mux.Handle("/ysp/", http.StripPrefix("/ysp", noCache(s.app.CCTV.Handler())))
+	// Tiered line proxy used by the "三档做线路" output mode.
+	s.mux.Handle("/live/", noCache(s.app.Live))
 
 	// Auth endpoints (public).
 	s.mux.HandleFunc("/api/login", s.handleLogin)

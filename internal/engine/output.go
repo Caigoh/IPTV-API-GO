@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Caigoh/IPTV-API-GO/internal/config"
+	"github.com/Caigoh/IPTV-API-GO/internal/live"
 	"github.com/Caigoh/IPTV-API-GO/internal/model"
 )
 
@@ -45,7 +46,8 @@ func writeOutputs(cfg *config.Config, tmpl *model.Template, logf func(string, ..
 	urlsTotal := 0
 	groups := map[string]bool{}
 	lastGroup := ""
-	entries := buildOutputEntries(cfg, tmpl)
+	manifest := live.NewManifest(cfg.PublicBase())
+	entries := buildOutputEntries(cfg, tmpl, manifest)
 	for _, entry := range entries {
 		if len(entry.Results) == 0 {
 			continue
@@ -92,6 +94,9 @@ func writeOutputs(cfg *config.Config, tmpl *model.Template, logf func(string, ..
 		return nil, 0, err
 	}
 	if err := writeAtomic(m3uPath, []byte(m3u.String())); err != nil {
+		return nil, 0, err
+	}
+	if err := manifest.Save(cfg.LiveManifestPath()); err != nil {
 		return nil, 0, err
 	}
 	// Keep a snapshot next to the config, mirroring the legacy behavior.
@@ -148,24 +153,44 @@ type outEntry struct {
 	Results []*model.Candidate
 }
 
-func buildOutputEntries(cfg *config.Config, tmpl *model.Template) []outEntry {
+func buildOutputEntries(cfg *config.Config, tmpl *model.Template, manifest *live.Manifest) []outEntry {
 	mode := tierMode(cfg)
 	var out []outEntry
 	switch mode {
 	case "lines":
-		for _, ch := range tmpl.Channels {
+		usedSlugs := map[string]int{}
+		for idx, ch := range tmpl.Channels {
 			if len(ch.Results) == 0 {
 				continue
 			}
-			items := pickTierLines(ch.Results, 3)
-			if len(items) == 0 {
+			buckets := buildLineBuckets(ch.Results)
+			if len(buckets) == 0 {
 				continue
 			}
+			slug := live.UniqueSlug(ch.Name, idx, usedSlugs)
+			lc := &live.Channel{Name: ch.Name, Group: ch.Group, Tiers: map[string][]live.Candidate{}}
+			results := make([]*model.Candidate, 0, len(buckets))
+			for _, b := range buckets {
+				pool := make([]live.Candidate, 0, 6)
+				for i, c := range b.Candidates {
+					if i >= 6 {
+						break
+					}
+					pool = append(pool, toLiveCandidate(c))
+				}
+				lc.Tiers[b.Tier] = pool
+				primary := *b.Candidates[0]
+				primary.URL = live.LineURL(cfg.PublicBase(), slug, b.Tier)
+				primary.Tier = b.Tier
+				primary.TierLabel = tierLabel(b.Tier)
+				results = append(results, &primary)
+			}
+			manifest.Channels[slug] = lc
 			out = append(out, outEntry{
 				Name:    ch.Name,
 				TvgName: ch.Name,
 				Group:   ch.Group,
-				Results: items,
+				Results: results,
 			})
 		}
 	case "suffix":
@@ -252,4 +277,21 @@ func resultsOfTier(items []*model.Candidate, tier string) []*model.Candidate {
 		}
 	}
 	return out
+}
+
+func toLiveCandidate(c *model.Candidate) live.Candidate {
+	headers := make(map[string]string, len(c.Headers))
+	for k, v := range c.Headers {
+		headers[k] = v
+	}
+	if len(headers) == 0 {
+		headers = nil
+	}
+	return live.Candidate{
+		URL:         c.URL,
+		Headers:     headers,
+		Speed:       c.Speed,
+		Resolution:  c.Resolution,
+		BitrateKbps: c.BitrateKbps,
+	}
 }

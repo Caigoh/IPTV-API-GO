@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const gatewayVersion = "go-1.2.5"
+const gatewayVersion = "go-1.2.6"
 
 type chanState struct {
 	ch        *Channel

@@ -60,3 +60,55 @@ func TestTierLinesFallbackFillsMissingTiers(t *testing.T) {
 		t.Fatalf("fallback lines wrong: %+v", got)
 	}
 }
+
+func TestBuildLineBucketsSplitsUnknownTierWithSharedBackups(t *testing.T) {
+	c := func(url, tier string) *model.Candidate {
+		return &model.Candidate{URL: url, Tier: tier}
+	}
+	items := []*model.Candidate{
+		c("sd0", TierSD), c("sd1", TierSD), c("sd2", TierSD),
+		c("sd3", TierSD), c("sd4", TierSD),
+	}
+	buckets := buildLineBuckets(items)
+	if len(buckets) != 3 {
+		t.Fatalf("want 3 buckets, got %d", len(buckets))
+	}
+	if buckets[0].Tier != TierUHD || buckets[1].Tier != TierHD || buckets[2].Tier != TierSD {
+		t.Fatalf("unexpected tier order: %+v", buckets)
+	}
+	primaries := map[string]bool{}
+	for _, b := range buckets {
+		primaries[b.Candidates[0].URL] = true
+		if len(b.Candidates) != 5 {
+			t.Fatalf("pool %s should keep all 5 same-tier backups, got %d", b.Tier, len(b.Candidates))
+		}
+	}
+	if len(primaries) != 3 {
+		t.Fatalf("split lines must have distinct primaries: %+v", primaries)
+	}
+	if buckets[0].Candidates[0].URL != "sd0" || buckets[1].Candidates[0].URL != "sd1" || buckets[2].Candidates[0].URL != "sd2" {
+		t.Fatalf("primaries should follow original quality order: %s %s %s", buckets[0].Candidates[0].URL, buckets[1].Candidates[0].URL, buckets[2].Candidates[0].URL)
+	}
+}
+
+func TestBuildLineBucketsMixesExplicitAndSplit(t *testing.T) {
+	c := func(url, tier string) *model.Candidate {
+		return &model.Candidate{URL: url, Tier: tier}
+	}
+	items := []*model.Candidate{
+		c("u0", TierUHD), c("u1", TierUHD), c("h0", TierHD),
+	}
+	buckets := buildLineBuckets(items)
+	if len(buckets) != 3 {
+		t.Fatalf("want 3 buckets, got %d", len(buckets))
+	}
+	if buckets[0].Tier != TierUHD || buckets[0].Candidates[0].URL != "u0" || len(buckets[0].Candidates) != 2 {
+		t.Fatalf("uhd bucket wrong: %+v", buckets[0])
+	}
+	if buckets[1].Tier != TierHD || buckets[1].Candidates[0].URL != "h0" {
+		t.Fatalf("hd bucket wrong: %+v", buckets[1])
+	}
+	if buckets[2].Tier != TierSD || buckets[2].Candidates[0].URL != "u1" || len(buckets[2].Candidates) != 2 {
+		t.Fatalf("sd split bucket should carry uhd backup pool: %+v", buckets[2])
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/Caigoh/IPTV-API-GO/internal/config"
+	"github.com/Caigoh/IPTV-API-GO/internal/live"
 	"github.com/Caigoh/IPTV-API-GO/internal/model"
 	"github.com/Caigoh/IPTV-API-GO/internal/sources"
 )
@@ -27,6 +28,12 @@ func (e *Engine) collect(ctx context.Context, cfg *config.Config, tmpl *model.Te
 			return
 		}
 		if !(strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "rtmp://") || strings.HasPrefix(u, "rtsp://")) {
+			return
+		}
+		// Never re-ingest our own /live/ proxy lines as upstream candidates
+		// (history reads the previous playlist, which in lines mode contains
+		// proxy URLs).
+		if base := strings.TrimRight(cfg.PublicBase(), "/"); base != "" && strings.HasPrefix(u, base+"/live/") {
 			return
 		}
 		h := ent.Headers
@@ -125,6 +132,28 @@ func (e *Engine) collect(ctx context.Context, cfg *config.Config, tmpl *model.Te
 				}
 			}
 			break
+		}
+	}
+
+	// In lines mode the previous playlist only carries proxy URLs; restore the
+	// real upstream pools from the persisted manifest so a transient
+	// subscription failure does not drop channels or same-tier backups.
+	if tierMode(cfg) == "lines" {
+		if man, err := live.LoadManifest(cfg.LiveManifestPath()); err == nil {
+			for _, lc := range man.Channels {
+				if lc == nil {
+					continue
+				}
+				ch := resolver.Resolve(lc.Name)
+				if ch == nil {
+					continue
+				}
+				for _, tier := range tierOrder {
+					for _, c := range lc.Tiers[tier] {
+						add(ch, sources.Entry{Name: lc.Name, URL: c.URL, Headers: c.Headers}, "history", nil)
+					}
+				}
+			}
 		}
 	}
 

@@ -16,10 +16,11 @@ import (
 	"github.com/Caigoh/IPTV-API-GO/internal/cctv"
 	"github.com/Caigoh/IPTV-API-GO/internal/config"
 	"github.com/Caigoh/IPTV-API-GO/internal/engine"
+	"github.com/Caigoh/IPTV-API-GO/internal/live"
 	"github.com/Caigoh/IPTV-API-GO/internal/model"
 )
 
-const Version = "1.2.5"
+const Version = "1.2.6"
 
 type App struct {
 	WorkDir string
@@ -41,6 +42,7 @@ type App struct {
 	lastCPUT      time.Time
 
 	CCTV *cctv.Service
+	Live *live.Manager
 }
 
 func New(workDir string) (*App, error) {
@@ -68,6 +70,8 @@ func New(workDir string) (*App, error) {
 	}
 	a.CCTV = cctv.NewService(0, cctvPublic, cctvEPG, cctvCache, a.logf)
 	a.CCTV.SetMountPath("/ysp")
+	port := config.EnvOr("PORT", strconv.Itoa(cfg.Int("service_port")))
+	a.Live = live.NewManager(cfg.LiveManifestPath(), "http://127.0.0.1:"+port)
 	a.loadRunState()
 	a.result = scanResult(cfg)
 	a.addEvent("IPTV-Go 服务已启动（v%s）", Version)

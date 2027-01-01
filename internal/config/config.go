@@ -63,7 +63,7 @@ var Defs = []ItemDef{
 	{Key: "origin_type_prefer", Kind: "multi", Default: "", Choices: []string{"local", "subscribe"}, Desc: "结果偏好的接口来源顺序；不选表示不指定来源，按测速结果排序", Common: false},
 	{Key: "sort_by", Kind: "multi", Default: "speed,resolution", Choices: []string{"speed", "delay", "resolution"}, Desc: "结果排序依据：speed 速率、delay 延迟、resolution 分辨率", Common: true},
 	{Key: "output_urls_limit", Kind: "int", Default: "10", Unit: "条/频道", Desc: "每个频道最多写入结果的线路数", Common: true},
-	{Key: "output_tier_mode", Kind: "enum", Default: "off", Choices: []string{"off", "lines", "suffix", "group"}, Desc: "分档输出方案：off 不启用（原样合并）；lines 同频道三档线路（超清/高清/标清各选一条作为线路）；suffix 每档输出为「频道名 [超清/高清/标清]」；group 按「原分组·超清/高清/标清」分组输出", Common: true},
+	{Key: "output_tier_mode", Kind: "enum", Default: "off", Choices: []string{"off", "lines", "suffix", "group"}, Desc: "分档输出方案：off 不启用（原样合并）；lines 同频道三档代理线路（/live/<频道>/uhd|hd|sd.m3u8，服务端接管并同档位自动切换）；suffix 每档输出为「频道名 [超清/高清/标清]」；group 按「原分组·超清/高清/标清」分组输出", Common: true},
 	{Key: "tier_uhd_resolution", Kind: "text", Default: "1920x1080", Desc: "超清档最低分辨率，格式 宽x高", Common: true},
 	{Key: "tier_hd_resolution", Kind: "text", Default: "1280x720", Desc: "高清档最低分辨率，低于该值归为标清", Common: true},
 	{Key: "open_local", Kind: "boolean", Default: "True", Desc: "读取 config/local.txt 本地源", Common: true},
@@ -320,6 +320,11 @@ func (c *Config) SnapshotTXTPath() string {
 
 // ResultM3UPath returns the live playlist, or the previous snapshot before
 // the first update writes a new one.
+// LiveManifestPath stores tier pools used by the /live/ line proxy.
+func (c *Config) LiveManifestPath() string {
+	return filepath.Join(c.ConfigDir, ".snapshot", "live.json")
+}
+
 func (c *Config) ResultM3UPath() string {
 	p := c.FinalM3UPath()
 	if _, err := os.Stat(p); err == nil {

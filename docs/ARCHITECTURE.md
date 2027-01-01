@@ -19,7 +19,7 @@
 6. 按 `tier_uhd_resolution` / `tier_hd_resolution` 给每条线路标注超清 / 高清 / 标清。
 7. 调用 `writeOutputs` 按 `output_tier_mode` 输出 TXT / M3U：
    - `off`：保持原样；
-   - `lines`：频道名不变，同一频道内优先按超清 / 高清 / 标清各取一条最佳线路，最多 3 条，档位不足时用其余最佳线路补齐（保留低分辨率档位，不套用 `min_resolution` 下限）；
+   - `lines`：频道名不变，同一频道最多 3 条代理线路（`/live/<slug>/uhd|hd|sd.m3u8`）。`buildLineBuckets` 按档位分组并保留每档全部候选作为同档备用池；缺档时从最大候选组拆分出不同主线路，且每条线保留完整同档候选池。输出阶段写 `config/.snapshot/live.json`，由 `internal/live` 的 `Manager` 注册到 `/live/`：按请求档位选择/故障切换当前候选，重写 HLS 播放列表、分片、`EXT-X-KEY`/`EXT-X-MAP` 资源地址；分片失败时先刷新当前源播放列表，再顺序尝试同档备用源，不跨档降级，命中 `public_url` 的央视频 `/ysp/` 上游改走 `127.0.0.1` 回环；代理资源 URL 使用 manifest 内的随机密钥做 HMAC 校验，拒绝未签名或篡改的任意上游地址。保留低分辨率档位，不套用 `min_resolution` 下限；
    - `suffix`：按档拆成 `频道名 [超清/高清/标清]`，`tvg-id`/`tvg-name` 保留原频道名，保证 EPG 匹配；
    - `group`：按 `原分组·档位` 建立分组，频道名不变。
 8. 原子写入结果与 `config/.snapshot/` 快照；输出文件不存在时 `/m3u`、`/txt` 自动读快照，避免更新期间 404。
