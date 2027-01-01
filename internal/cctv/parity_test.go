@@ -44,7 +44,7 @@ func TestSegmentRequestHeadersDropSignedOnForeignOrigin(t *testing.T) {
 	if _, ok := other["UID"]; ok {
 		t.Fatalf("foreign origin must drop UID: %#v", other)
 	}
-	if other["Connection"] != "close" || other["Accept-Encoding"] != "identity" {
+	if other["Connection"] == "close" || other["Accept-Encoding"] != "identity" {
 		t.Fatalf("unexpected generic segment headers: %#v", other)
 	}
 }

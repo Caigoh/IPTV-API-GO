@@ -20,7 +20,7 @@ import (
 	"github.com/Caigoh/IPTV-API-GO/internal/model"
 )
 
-const Version = "1.2.6"
+const Version = "1.2.7"
 
 type App struct {
 	WorkDir string
@@ -70,6 +70,7 @@ func New(workDir string) (*App, error) {
 	}
 	a.CCTV = cctv.NewService(0, cctvPublic, cctvEPG, cctvCache, a.logf)
 	a.CCTV.SetMountPath("/ysp")
+	a.CCTV.SetDeviceStatePath(filepath.Join(cfg.ConfigDir, ".snapshot", "cctv_device.json"))
 	port := config.EnvOr("PORT", strconv.Itoa(cfg.Int("service_port")))
 	a.Live = live.NewManager(cfg.LiveManifestPath(), "http://127.0.0.1:"+port)
 	a.loadRunState()

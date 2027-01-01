@@ -87,3 +87,17 @@ func TestTestChannelFiltersIPProtocol(t *testing.T) {
 		}
 	}
 }
+
+func TestWhitelistFirstCanBeDisabled(t *testing.T) {
+	ts := &testSettings{whitelistFirst: false, whitelistFirstSet: true, sortBy: "speed"}
+	list := []*model.Candidate{
+		{URL: "cctv", Source: "cctv", Speed: 1.0},
+		{URL: "fast", Source: "subscribe", Speed: 5.0},
+		{URL: "wl", Source: "whitelist", Whitelist: true, Speed: 2.0},
+	}
+	sortCandidates(list, ts.sortBy, ts.whitelistFirstEnabled())
+	out := finalizeResults(list, ts)
+	if len(out) != 3 || out[0].URL != "fast" || out[1].URL != "wl" || out[2].URL != "cctv" {
+		t.Fatalf("whitelist_first=false must rank by speed: %#v", out)
+	}
+}

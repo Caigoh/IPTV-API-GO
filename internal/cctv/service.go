@@ -47,6 +47,7 @@ func (s *Service) Start(ctx context.Context) error {
 	s.startedAt = float64(time.Now().Unix())
 	s.mu.Unlock()
 	s.logf("央视频 Go 网关已挂载: /ysp（与主服务共用端口）")
+	s.gw.WarmDevice()
 	go func() {
 		<-ctx.Done()
 		_ = s.Close()
@@ -76,6 +77,9 @@ func (s *Service) SetPublicURL(u string) {
 
 // SetMountPath sets the public path prefix (default /ysp).
 func (s *Service) SetMountPath(prefix string) { s.gw.SetMountPath(prefix) }
+
+// SetDeviceStatePath sets the persistent high-bitrate device identity file.
+func (s *Service) SetDeviceStatePath(path string) { s.gw.SetDeviceStatePath(path) }
 
 // Snapshot reports the in-process gateway for the panel process list.
 func (s *Service) Snapshot() *model.RuntimeProcess {
@@ -203,7 +207,7 @@ func (s *Service) Check(slug string) (map[string]any, bool) {
 		return map[string]any{"ok": false, "slug": slug, "error": "网关未启动"}, true
 	}
 	start := time.Now()
-	playlistReq := httptest.NewRequest(http.MethodGet, "http://gateway/"+slug+".m3u8", nil)
+	playlistReq := httptest.NewRequest(http.MethodGet, "http://gateway/"+slug+".m3u8?tier=1080", nil)
 	playlistReq.Host = "gateway"
 	rec := httptest.NewRecorder()
 	s.gw.ServeHTTP(rec, playlistReq)
@@ -212,6 +216,14 @@ func (s *Service) Check(slug string) (map[string]any, bool) {
 		msg := strings.TrimSpace(rec.Body.String())
 		if len(msg) > 160 {
 			msg = msg[:160]
+		}
+		// Some high-bitrate channels (CCTV-13, CGTN ...) are copyright
+		// restricted on the 1080p bkliveinfo path but play fine through the
+		// 50fps TV-device path. During update scans we only probe bkliveinfo
+		// to protect the device link quota, so do not drop those lines here.
+		if s.gw.dev != nil && s.gw.dev.enabled() && s.gw.dev.isBackend(slug) &&
+			(strings.Contains(msg, "iretcode=12") || strings.Contains(msg, "应版权方")) {
+			return map[string]any{"ok": true, "slug": slug, "playlist_status": 200, "note": "1080p 受限，使用设备高码率线路", "checked_at": float64(time.Now().Unix())}, true
 		}
 		return map[string]any{"ok": false, "slug": slug, "playlist_status": rec.Code, "playlist_ms": round2(playlistMS), "error": msg}, true
 	}

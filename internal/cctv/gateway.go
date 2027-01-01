@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const gatewayVersion = "go-1.2.6"
+const gatewayVersion = "go-1.2.7"
 
 type chanState struct {
 	ch        *Channel
@@ -32,6 +32,10 @@ type chanState struct {
 	verifiedAt      time.Time
 	activeUntil     time.Time
 	refresherActive bool
+
+	// high-bitrate device path backoff
+	devFailCount int
+	devRetryAt   time.Time
 }
 
 // Gateway is the native Go Yangshipin HTTP handler. It is reusable standalone
@@ -45,6 +49,7 @@ type Gateway struct {
 	client    *http.Client
 	segClient *http.Client
 	states    map[string]*chanState
+	dev       *deviceResolver
 
 	segMu       sync.Mutex
 	segHeaders  map[string]map[string]string
@@ -79,6 +84,7 @@ func NewGateway(port int, publicURL, epgURL string, cacheMB int) *Gateway {
 	}
 	g.client = newPlaylistClient()
 	g.segClient = newSegmentClient()
+	g.dev = newDeviceResolver(g)
 	g.logf("央视频 Go 网关启动：%d 路频道，分片缓存 %dMB", len(Catalog), cacheMB)
 	return g
 }
@@ -114,6 +120,21 @@ func (g *Gateway) SetMountPath(prefix string) {
 
 // MountPath returns the configured public path prefix.
 func (g *Gateway) MountPath() string { return g.mountPath }
+
+// SetDeviceStatePath configures where the high-bitrate device identity is
+// persisted between restarts.
+func (g *Gateway) SetDeviceStatePath(path string) {
+	if g.dev != nil {
+		g.dev.setStatePath(path)
+	}
+}
+
+// WarmDevice starts asynchronous high-bitrate session bootstrap.
+func (g *Gateway) WarmDevice() {
+	if g.dev != nil {
+		go g.dev.Warm()
+	}
+}
 
 func (g *Gateway) baseFor(r *http.Request) string {
 	if g.publicURL != "" {
@@ -213,4 +234,11 @@ func stringsContainsAny(s string, subs ...string) bool {
 		}
 	}
 	return false
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }

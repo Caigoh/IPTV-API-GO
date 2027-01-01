@@ -11,9 +11,9 @@
 - **配置兼容旧部署**：读取 `config.ini` + `user_config.ini`、频道模板、别名、白名单、订阅、本地源、EPG 等文件。
 - **IPv4 / IPv6 三选一**：`ipv_type` 支持 `all`（自动，IPv4/IPv6 均可）、`ipv4`（仅 IPv4）、`ipv6`（仅 IPv6）；另有 `ipv_type_prefer` 与 `origin_type_prefer` 控制同档结果排序。
 - **分档输出**：按分辨率划分超清 / 高清 / 标清，默认不启用分档、原样合并（`off`），可选同频道三档代理线路（`lines`，频道名不变，输出 `/live/<频道>/uhd.m3u8`、`hd.m3u8`、`sd.m3u8` 三档，由本机 `/live/` 代理接管播放列表与分片，不暴露上游直链；每档保存同档位备用源池，分片失败自动在同一档位切换，不跨档降级；某档没有可用线路时用其余最佳线路补齐。该模式保留高清/标清档，不套用最低分辨率下限，仍受最高分辨率与速度阈值限制）、频道名后缀（`suffix`，如 `CCTV-1 [超清]`）或按档分组（`group`，如 `央视·超清`）。测速时同步解析 HLS 主列表的 `BANDWIDTH` 与 `CODECS` 作为码率/编码参考。
-- **央视频网关**：`whitelist.txt` 里的 `/ysp/<slug>.m3u8`（兼容旧 `:8768/<slug>.m3u8`）会识别为内置央视频候选，经网关可用性检测后置顶；网关提供 64 路频道、分片内存 LRU 缓存、失败退避，播放列表采用后台保活刷新 + 分段边下边播 + 下一分片内存预取，降低切台和轮询等待。
+- **央视频网关**：`whitelist.txt` 里的 `/ysp/<slug>.m3u8`（兼容旧 `:8768/<slug>.m3u8`）会识别为内置央视频候选；`whitelist_first=True` 时置顶并跳过测速，设为 `False` 时按实测速度与其他线路一起排序。网关提供 64 路频道，26 个央视主频道走与旧版一致的高码率 TV 设备协议（50fps / 10M 档），其余频道走 bkliveinfo 1080p；支持设备会话心跳、失败自动回退、分片内存 LRU 缓存、keep-alive 连接复用、后台保活刷新 + 边下边播 + 下一分片内存预取。
 - **面板概览化**：主面板内嵌「央视频」标签页，只展示频道数、异常数、缓存命中率、运行时间、全频道订阅地址、频道状态与诊断事件，不再堆叠大量接口复制卡片。
-- **内存可控**：央视频分片缓存默认上限 `32MB`（`cctv_cache_mb` / `CCTV_CACHE_MB` 可调），无分片落盘；输出目录可挂 tmpfs，日志可关闭落盘。
+- **内存可控**：央视频分片缓存默认上限 `32MB`（`cctv_cache_mb` / `CCTV_CACHE_MB` 可调，高码率线路建议 `64`），无分片落盘；输出目录可挂 tmpfs，日志可关闭落盘。设置 `CCTV_HIGH_BITRATE=0` 可关闭主频道高码率设备线路，全部回退 1080p。
 
 ## 架构一览
 
@@ -27,8 +27,8 @@ internal/sources      模板、别名/正则、local/whitelist/blacklist、订�
 internal/probe        线路探测：HLS 主/子列表、首分片测速、广告过滤、清晰度/码率/编码解析
 internal/epg          epg.txt → 拉取 XMLTV → 过滤模板频道 → 合并写出 epg.gz
 internal/engine       采集 → 央视频可用性检测 → 测速过滤 → 偏好排序 → 分档输出 → 原子写出
-internal/cctv         纯 Go 央视频：cKey 签名、bkliveinfo、64 频道、m3u8 改写、分片代理、
-                      内存 LRU 缓存、失败指数退避、/ysp/* 统一路径、面板 Overview/Check/Diag
+internal/cctv         纯 Go 央视频：cKey 签名、bkliveinfo、TV 设备高码率协议（app_start/cloud/heartbeat/live/v1/vdn）、
+                      64 频道、m3u8 改写、分片代理、内存 LRU 缓存、失败指数退避、/ysp/* 统一路径、面板 Overview/Check/Diag
 internal/certpool     内嵌标准 CA 根证书（x509 fallback roots），最小容器里也能稳定走 HTTPS
 internal/app          调度器、更新状态机、资源采样、日志、事件、配置保存合并
 internal/panel        net/http 面板 API、Cookie 登录、静态 UI、M3U/TXT/EPG 与 /ysp 挂载

@@ -20,6 +20,13 @@ const (
 )
 
 func (g *Gateway) getPlaylist(ctx context.Context, st *chanState) (string, string, error) {
+	return g.getPlaylistMode(ctx, st, false)
+}
+
+// getPlaylistMode serves the channel playlist. lowOnly is used by internal
+// update-time checks and speed probes so scanning all channels never burns the
+// single TV-device link quota; real player requests keep the high-bitrate path.
+func (g *Gateway) getPlaylistMode(ctx context.Context, st *chanState, lowOnly bool) (string, string, error) {
 	st.mu.Lock()
 	raw, base, fetched, retryAt, lastErrOld := st.raw, st.base, st.fetchTime, st.retryAt, st.lastErr
 	st.mu.Unlock()
@@ -29,13 +36,15 @@ func (g *Gateway) getPlaylist(ctx context.Context, st *chanState) (string, strin
 		// not receive an expired HLS window after switching channels.
 		if time.Since(fetched) > 15*time.Second && (retryAt.IsZero() || time.Now().After(retryAt)) {
 			st.refreshMu.Lock()
-			_ = g.refreshPlaylist(ctx, st)
+			_ = g.refreshPlaylistMode(ctx, st, lowOnly)
 			st.refreshMu.Unlock()
 			st.mu.Lock()
 			raw, base = st.raw, st.base
 			st.mu.Unlock()
 		}
-		g.touchActive(st)
+		if !lowOnly {
+			g.touchActive(st)
+		}
 		return raw, base, nil
 	}
 	if !retryAt.IsZero() && time.Now().Before(retryAt) {
@@ -56,13 +65,15 @@ func (g *Gateway) getPlaylist(ctx context.Context, st *chanState) (string, strin
 	if !retryAt.IsZero() && time.Now().Before(retryAt) {
 		return "", "", fmt.Errorf("%s", lastErrOld)
 	}
-	if err := g.refreshPlaylist(ctx, st); err != nil {
+	if err := g.refreshPlaylistMode(ctx, st, lowOnly); err != nil {
 		return "", "", err
 	}
 	st.mu.Lock()
 	raw, base = st.raw, st.base
 	st.mu.Unlock()
-	g.touchActive(st)
+	if !lowOnly {
+		g.touchActive(st)
+	}
 	return raw, base, nil
 }
 
@@ -128,6 +139,10 @@ func (g *Gateway) playlistRefresher(st *chanState) {
 // refreshPlaylist must be called with st.refreshMu held. It keeps the old
 // playlist when an upstream refresh fails and applies exponential backoff.
 func (g *Gateway) refreshPlaylist(ctx context.Context, st *chanState) error {
+	return g.refreshPlaylistMode(ctx, st, false)
+}
+
+func (g *Gateway) refreshPlaylistMode(ctx context.Context, st *chanState, lowOnly bool) error {
 	st.mu.Lock()
 	if st.raw != "" && time.Since(st.fetchTime) < playlistRefreshAfter {
 		st.mu.Unlock()
@@ -137,6 +152,41 @@ func (g *Gateway) refreshPlaylist(ctx context.Context, st *chanState) error {
 	st.mu.Unlock()
 	if !retryAt.IsZero() && time.Now().Before(retryAt) {
 		return fmt.Errorf("上游暂时不可用，稍后重试")
+	}
+
+	if !lowOnly && g.dev != nil && g.dev.enabled() && g.dev.isBackend(st.ch.Slug) {
+		st.mu.Lock()
+		devRetry := st.devRetryAt
+		st.mu.Unlock()
+		if devRetry.IsZero() || time.Now().After(devRetry) {
+			dctx, dcancel := context.WithTimeout(ctx, 12*time.Second)
+			draw, dbase, dheaders, drate, derr := g.dev.Playlist(dctx, st.ch.Slug)
+			dcancel()
+			if derr == nil {
+				now := time.Now()
+				st.mu.Lock()
+				st.raw, st.base, st.fetchTime, st.lastOK, st.lastErr = draw, dbase, now, now, ""
+				st.mode = "go-device-" + rateLabel(drate)
+				st.failCount, st.retryAt = 0, time.Time{}
+				st.devFailCount, st.devRetryAt = 0, time.Time{}
+				st.mu.Unlock()
+				g.rememberHeaders(dbase, draw, dheaders, nil)
+				g.logf("%s 高码率线路刷新成功（%s）", st.ch.Slug, rateLabel(drate))
+				return nil
+			}
+			now := time.Now()
+			st.mu.Lock()
+			st.devFailCount++
+			wait := 15 * time.Second
+			if st.devFailCount == 2 {
+				wait = 60 * time.Second
+			} else if st.devFailCount >= 3 {
+				wait = 120 * time.Second
+			}
+			st.devRetryAt = now.Add(wait)
+			st.mu.Unlock()
+			g.logf("%s 高码率线路不可用，回退 1080p（%v 后重试）: %v", st.ch.Slug, wait, derr)
+		}
 	}
 
 	raw, base, headers, alts, info, shift, err := g.fetchPlaylistWithCache(ctx, st)
@@ -250,4 +300,17 @@ func (g *Gateway) tryPlaylistURLs(ctx context.Context, st *chanState, urls []str
 		lastErr = fmt.Errorf("没有可用上游地址")
 	}
 	return "", "", lastErr
+}
+
+func rateLabel(rate string) string {
+	switch rate {
+	case "36p":
+		return "36M"
+	case "10p":
+		return "10M"
+	case "":
+		return "高码率"
+	default:
+		return rate
+	}
 }

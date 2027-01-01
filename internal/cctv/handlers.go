@@ -18,6 +18,11 @@ func (g *Gateway) handleRoot(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gateway) healthData() map[string]any {
 	count, sizeMB, hitRate, hits, misses := g.cache.Stats()
+	devEnabled, devValid, devActive, devHB, _ := g.dev.stats()
+	engMode := "bkliveinfo-1080p"
+	if devEnabled {
+		engMode = "device-highbitrate + bkliveinfo-1080p"
+	}
 	return map[string]any{
 		"ok":         true,
 		"version":    gatewayVersion,
@@ -25,12 +30,13 @@ func (g *Gateway) healthData() map[string]any {
 		"uptime_sec": int(time.Since(g.started).Seconds()),
 		"channels":   len(Catalog),
 		"engine": map[string]any{
-			"ready":               true,
-			"session_valid":       true,
-			"active_device_slots": 1,
-			"heartbeat_count":     0,
-			"guid":                "",
-			"mode":                "bkliveinfo-1080p",
+			"ready":                devValid || !devEnabled,
+			"session_valid":        devValid,
+			"high_bitrate_enabled": devEnabled,
+			"active_device_slots":  maxInt(devActive, 1),
+			"heartbeat_count":      devHB,
+			"guid":                 "",
+			"mode":                 engMode,
 		},
 		"ts_cache": map[string]any{
 			"count": count, "size_mb": round2(sizeMB), "hit_rate": round2(hitRate),
@@ -54,12 +60,23 @@ func (g *Gateway) handleDiag(w http.ResponseWriter, r *http.Request) {
 
 func (g *Gateway) diagText() string {
 	now := time.Now()
+	devEnabled, devValid, devActive, devHB, devErr := g.dev.stats()
+	devText := "已关闭（CCTV_HIGH_BITRATE=0），全部走 bkliveinfo 1080p"
+	if devEnabled {
+		if devValid {
+			devText = fmt.Sprintf("会话有效（已缓存 %d 路，心跳 %d 次），26 个主频道走 50fps 高码率，其余走 1080p", devActive, devHB)
+		} else {
+			devText = "会话未就绪，自动回退 bkliveinfo 1080p"
+			if devErr != "" {
+				devText += "：" + devErr
+			}
+		}
+	}
 	info := []string{
 		"====================================================",
 		fmt.Sprintf("ysp-live Go 原生网关 诊断报告 (运行时间: %ds)", int(now.Sub(g.started).Seconds())),
-		"架构: 纯 Go 单进程 · bkliveinfo 1080p · 无 Python/Node 外部组件",
-		"单设备并发池状态: 就绪（Go 原生，无需外部 WASM 引擎）",
-		"高码率设备状态 (0 路共用): 未使用（当前版本统一走 1080p bkliveinfo）",
+		"架构: 纯 Go 单进程 · 主频道高码率设备线路 + 其余 bkliveinfo 1080p · 无 Python/Node 外部组件",
+		"高码率设备状态: " + devText,
 	}
 	count, sizeMB, hitRate, hits, misses := g.cache.Stats()
 	info = append(info, fmt.Sprintf("分片内存缓存: 条目=%d, 占用=%.1fMB, 命中率=%.1f%% (命中:%d/未中:%d)", count, sizeMB, hitRate, hits, misses))
@@ -126,7 +143,8 @@ func (g *Gateway) handleChannelPlaylist(w http.ResponseWriter, r *http.Request) 
 	st := g.states[ch.Slug]
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	raw, base, err := g.getPlaylist(ctx, st)
+	lowOnly := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("tier")), "1080")
+	raw, base, err := g.getPlaylistMode(ctx, st, lowOnly)
 	if err != nil {
 		http.Error(w, "upstream unavailable: "+err.Error(), 502)
 		return

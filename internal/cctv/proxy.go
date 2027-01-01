@@ -141,13 +141,14 @@ func (g *Gateway) handleProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// If a background prefetch for this segment is already running, wait for
-	// it briefly instead of downloading a second copy in parallel.
+	// it only very briefly: blocking longer delays live playback more than a
+	// duplicate download would.
 	if ch, ok := g.prefetchChan(realURL); ok {
 		select {
 		case <-ch:
 		case <-r.Context().Done():
 			return
-		case <-time.After(2500 * time.Millisecond):
+		case <-time.After(150 * time.Millisecond):
 		}
 		if item, ok := g.cache.get(realURL); ok && item != nil {
 			serveCached(w, r, item, rangeHdr)

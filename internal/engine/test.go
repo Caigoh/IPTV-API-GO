@@ -28,15 +28,17 @@ func (e *Engine) testAll(ctx context.Context, cfg *config.Config, tmpl *model.Te
 			Timeout:   timeout,
 			Client:    client,
 		},
-		sortBy:     cfg.Get("sort_by"),
-		ipvFilter:  strings.ToLower(strings.TrimSpace(cfg.Get("ipv_type"))),
-		ipvPref:    iptype.ExpandPreference(cfg.ParseList("ipv_type_prefer")),
-		originPref: cfg.ParseList("origin_type_prefer"),
-		openSupply: cfg.Bool("open_supply"),
-		filterHost: cfg.Bool("speed_test_filter_host"),
-		hostCache:  map[string]probe.Result{},
-		cctvSem:    make(chan struct{}, 2),
-		probeSem:   make(chan struct{}, 48),
+		sortBy:            cfg.Get("sort_by"),
+		ipvFilter:         strings.ToLower(strings.TrimSpace(cfg.Get("ipv_type"))),
+		ipvPref:           iptype.ExpandPreference(cfg.ParseList("ipv_type_prefer")),
+		originPref:        cfg.ParseList("origin_type_prefer"),
+		openSupply:        cfg.Bool("open_supply"),
+		filterHost:        cfg.Bool("speed_test_filter_host"),
+		whitelistFirst:    cfg.Bool("whitelist_first"),
+		whitelistFirstSet: true,
+		hostCache:         map[string]probe.Result{},
+		cctvSem:           make(chan struct{}, 2),
+		probeSem:          make(chan struct{}, 48),
 	}
 	if ts.ipvFilter == "" {
 		ts.ipvFilter = "all"
@@ -112,6 +114,24 @@ func (e *Engine) testChannel(ctx context.Context, cfg *config.Config, ch *model.
 			c.OK = true
 			c.IPvType = "ipv4"
 			c.Resolution = "1920x1080"
+			if !ts.whitelistFirstEnabled() && ts.speedTest {
+				// whitelist_first=false means "按检测结果": measure the
+				// gateway line's real speed instead of blindly placing it
+				// ahead of faster direct sources.
+				ts.cctvSem <- struct{}{}
+				probeURL := c.URL
+				if strings.Contains(probeURL, "?") {
+					probeURL += "&tier=1080"
+				} else {
+					probeURL += "?tier=1080"
+				}
+				res := probe.Test(ctx, probeURL, c.Headers, ts.opt)
+				<-ts.cctvSem
+				if res.OK {
+					c.Width, c.Height, c.Resolution = res.Width, res.Height, res.Resolution
+					c.BitrateKbps, c.Codec, c.LatencyMs, c.Speed = res.BitrateKbps, res.Codec, res.LatencyMs, res.Speed
+				}
+			}
 			markTier(c)
 			primary = append(primary, c)
 			passed++
@@ -122,7 +142,15 @@ func (e *Engine) testChannel(ctx context.Context, cfg *config.Config, ch *model.
 			// needs their real resolution so they do not all fall back to the
 			// "标清" guess and crowd out real tiers.
 			if ts.wantTiers && ts.speedTest {
-				res := ts.probeHost(ctx, c)
+				ts.cctvSem <- struct{}{}
+				probeURL := c.URL
+				if strings.Contains(probeURL, "?") {
+					probeURL += "&tier=1080"
+				} else {
+					probeURL += "?tier=1080"
+				}
+				res := probe.Test(ctx, probeURL, c.Headers, ts.opt)
+				<-ts.cctvSem
 				if res.OK {
 					c.Width, c.Height, c.Resolution = res.Width, res.Height, res.Resolution
 					c.BitrateKbps, c.Codec, c.LatencyMs = res.BitrateKbps, res.Codec, res.LatencyMs
@@ -287,8 +315,8 @@ func (e *Engine) testChannel(ctx context.Context, cfg *config.Config, ch *model.
 			}
 		}
 	}
-	sortCandidates(primary, ts.sortBy)
-	sortCandidates(supply, ts.sortBy)
+	sortCandidates(primary, ts.sortBy, ts.whitelistFirstEnabled())
+	sortCandidates(supply, ts.sortBy, ts.whitelistFirstEnabled())
 	all := append(primary, supply...)
 	all = finalizeResults(all, ts)
 	for _, c := range all {

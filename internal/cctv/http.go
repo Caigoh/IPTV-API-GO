@@ -41,9 +41,9 @@ func newCCTVTransport(keepAlive bool) *http.Transport {
 		ResponseHeaderTimeout: 10 * time.Second,
 	}
 	if keepAlive {
-		tr.MaxIdleConns = 16
-		tr.MaxIdleConnsPerHost = 2
-		tr.IdleConnTimeout = 25 * time.Second
+		tr.MaxIdleConns = 32
+		tr.MaxIdleConnsPerHost = 4
+		tr.IdleConnTimeout = 60 * time.Second
 	}
 	return tr
 }
@@ -57,9 +57,11 @@ func newPlaylistClient() *http.Client {
 }
 
 func newSegmentClient() *http.Client {
+	// Segment downloads reuse pooled keep-alive connections; a fresh TLS
+	// handshake per 5s segment added ~1s latency on small routers.
 	return &http.Client{
 		Timeout:       15 * time.Second,
-		Transport:     newCCTVTransport(false),
+		Transport:     newCCTVTransport(true),
 		CheckRedirect: cctvRedirectPolicy,
 	}
 }

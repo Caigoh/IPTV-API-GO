@@ -13,24 +13,26 @@ import (
 )
 
 type testSettings struct {
-	opt         probe.Options
-	quickTarget int
-	full        bool
-	speedTest   bool
-	sortBy      string
-	ipvFilter   string
-	ipvPref     []string
-	originPref  []string
-	openSupply  bool
-	filterHost  bool
-	wantTiers   bool
-	linesCap    int
-	minW, minH  int
-	maxW, maxH  int
-	hostMu      sync.Mutex
-	hostCache   map[string]probe.Result
-	cctvSem     chan struct{}
-	probeSem    chan struct{}
+	opt               probe.Options
+	quickTarget       int
+	full              bool
+	speedTest         bool
+	sortBy            string
+	ipvFilter         string
+	ipvPref           []string
+	originPref        []string
+	openSupply        bool
+	filterHost        bool
+	wantTiers         bool
+	linesCap          int
+	whitelistFirst    bool
+	whitelistFirstSet bool
+	minW, minH        int
+	maxW, maxH        int
+	hostMu            sync.Mutex
+	hostCache         map[string]probe.Result
+	cctvSem           chan struct{}
+	probeSem          chan struct{}
 }
 
 func workersFor(cfg *config.Config) int {
@@ -135,7 +137,7 @@ func finalizeResults(list []*model.Candidate, ts *testSettings) []*model.Candida
 	var special, normal, supply []*model.Candidate
 	for _, c := range list {
 		switch {
-		case c.Whitelist || c.Source == "cctv":
+		case ts.whitelistFirstEnabled() && (c.Whitelist || c.Source == "cctv"):
 			special = append(special, c)
 		case c.Supply:
 			supply = append(supply, c)
@@ -182,10 +184,17 @@ func finalizeResults(list []*model.Candidate, ts *testSettings) []*model.Candida
 	return out
 }
 
-func sortCandidates(list []*model.Candidate, sortBy string) {
+func (ts *testSettings) whitelistFirstEnabled() bool {
+	if ts == nil {
+		return true
+	}
+	return !ts.whitelistFirstSet || ts.whitelistFirst
+}
+
+func sortCandidates(list []*model.Candidate, sortBy string, whitelistFirst bool) {
 	keys := strings.Split(sortBy, ",")
 	rank := func(c *model.Candidate) int {
-		if c.Whitelist || c.Source == "cctv" {
+		if whitelistFirst && (c.Whitelist || c.Source == "cctv") {
 			return 0
 		}
 		if c.Supply {

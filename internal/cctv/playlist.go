@@ -239,7 +239,6 @@ func segmentRequestHeaders(baseURL, segURL string, signed map[string]string) map
 		"User-Agent":      "qqlive",
 		"Accept":          "*/*",
 		"Accept-Encoding": "identity",
-		"Connection":      "close",
 	}
 	if keepSigned {
 		h["Referer"] = "https://live.cctv.cn/"
