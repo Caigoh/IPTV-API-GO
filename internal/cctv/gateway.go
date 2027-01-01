@@ -6,10 +6,11 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-const gatewayVersion = "go-1.2.8"
+const gatewayVersion = "go-1.2.9"
 
 type chanState struct {
 	ch        *Channel
@@ -36,6 +37,13 @@ type chanState struct {
 	// high-bitrate device path backoff
 	devFailCount int
 	devRetryAt   time.Time
+
+	// normalized HLS timeline (media sequence continuity across source switches)
+	tlMu sync.Mutex
+	tl   playlistTimeline
+
+	// rolling bkliveinfo merge window (protected by mu)
+	bkw []bkWindowSeg
 }
 
 // Gateway is the native Go Yangshipin HTTP handler. It is reusable standalone
@@ -50,6 +58,7 @@ type Gateway struct {
 	segClient *http.Client
 	states    map[string]*chanState
 	dev       *deviceResolver
+	liveSeq   atomic.Uint64
 
 	// zap debounce (original ysp-live behavior): non-4K channels start on
 	// 1080p bkliveinfo and upgrade to device high-bitrate after staying tuned.

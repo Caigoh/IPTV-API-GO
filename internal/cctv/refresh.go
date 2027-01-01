@@ -217,6 +217,7 @@ func (g *Gateway) refreshPlaylistMode(ctx context.Context, st *chanState, lowOnl
 	raw, base, headers, alts, info, shift, err := g.fetchPlaylistWithCache(ctx, st)
 	now := time.Now()
 	if err == nil {
+		raw = st.mergeBKWindow(raw, base)
 		g.rememberHeaders(base, raw, headers, alts)
 		st.mu.Lock()
 		st.raw, st.base, st.fetchTime, st.lastOK, st.lastErr, st.mode = raw, base, now, now, "", "go-bkliveinfo"

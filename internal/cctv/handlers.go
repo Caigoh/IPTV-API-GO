@@ -149,13 +149,31 @@ func (g *Gateway) handleChannelPlaylist(w http.ResponseWriter, r *http.Request) 
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 	lowOnly := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("tier")), "1080")
+	reqSeq := g.liveSeq.Add(1)
 	raw, base, err := g.getPlaylistMode(ctx, st, lowOnly)
 	if err != nil {
 		http.Error(w, "upstream unavailable: "+err.Error(), 502)
 		return
 	}
+	respSource := ""
+	if !lowOnly {
+		st.mu.Lock()
+		source := timelineSource(st.mode)
+		st.mu.Unlock()
+		st.tlMu.Lock()
+		prev := st.tl.source
+		raw, base = st.tl.publish(source, raw, base, reqSeq, g.baseFor(r))
+		respSource = st.tl.source
+		st.tlMu.Unlock()
+		if (prev == "bk" || prev == "engine") && respSource == "device" {
+			g.logf("%s 直播播放列表已自动切换到高码率", ch.Slug)
+		}
+	}
 	out := g.rewritePlaylist(raw, base, g.baseFor(r))
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	if respSource != "" {
+		w.Header().Set("X-YSP-Source", respSource)
+	}
 	_, _ = io.WriteString(w, out)
 }
