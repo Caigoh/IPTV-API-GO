@@ -27,6 +27,15 @@ func (g *Gateway) getPlaylist(ctx context.Context, st *chanState) (string, strin
 // update-time checks and speed probes so scanning all channels never burns the
 // single TV-device link quota; real player requests keep the high-bitrate path.
 func (g *Gateway) getPlaylistMode(ctx context.Context, st *chanState, lowOnly bool) (string, string, error) {
+	// Mirrors ysp-live zap debounce: a player tuning into a non-4K channel
+	// gets 1080p immediately; the device high-bitrate path is prefetched in
+	// the background and takes over once the viewer stays on the channel.
+	serveLow := lowOnly
+	if !lowOnly && g.dev != nil && g.dev.enabled() && g.dev.isBackend(st.ch.Slug) {
+		if g.zapDebouncedRequest(st) {
+			serveLow = true
+		}
+	}
 	st.mu.Lock()
 	raw, base, fetched, retryAt, lastErrOld := st.raw, st.base, st.fetchTime, st.retryAt, st.lastErr
 	st.mu.Unlock()
@@ -36,7 +45,7 @@ func (g *Gateway) getPlaylistMode(ctx context.Context, st *chanState, lowOnly bo
 		// not receive an expired HLS window after switching channels.
 		if time.Since(fetched) > 15*time.Second && (retryAt.IsZero() || time.Now().After(retryAt)) {
 			st.refreshMu.Lock()
-			_ = g.refreshPlaylistMode(ctx, st, lowOnly)
+			_ = g.refreshPlaylistMode(ctx, st, serveLow)
 			st.refreshMu.Unlock()
 			st.mu.Lock()
 			raw, base = st.raw, st.base
@@ -65,7 +74,20 @@ func (g *Gateway) getPlaylistMode(ctx context.Context, st *chanState, lowOnly bo
 	if !retryAt.IsZero() && time.Now().Before(retryAt) {
 		return "", "", fmt.Errorf("%s", lastErrOld)
 	}
-	if err := g.refreshPlaylistMode(ctx, st, lowOnly); err != nil {
+	if err := g.refreshPlaylistMode(ctx, st, serveLow); err != nil {
+		// Like ysp-live: if the debounced 1080p bkliveinfo path has no usable
+		// stream (e.g. copyright-restricted CCTV-11/12/13/CGTN channels), bypass
+		// the debounce and try the device high-bitrate path immediately.
+		if serveLow && !lowOnly {
+			g.cancelZapPending(st.ch.Slug)
+			if derr := g.refreshPlaylistMode(ctx, st, false); derr == nil {
+				st.mu.Lock()
+				raw, base = st.raw, st.base
+				st.mu.Unlock()
+				g.touchActive(st)
+				return raw, base, nil
+			}
+		}
 		return "", "", err
 	}
 	st.mu.Lock()
@@ -154,7 +176,7 @@ func (g *Gateway) refreshPlaylistMode(ctx context.Context, st *chanState, lowOnl
 		return fmt.Errorf("上游暂时不可用，稍后重试")
 	}
 
-	if !lowOnly && g.dev != nil && g.dev.enabled() && g.dev.isBackend(st.ch.Slug) {
+	if !lowOnly && g.dev != nil && g.dev.enabled() && g.dev.isBackend(st.ch.Slug) && g.highBitrateUpgradeAllowed(st.ch.Slug) {
 		st.mu.Lock()
 		devRetry := st.devRetryAt
 		st.mu.Unlock()
@@ -163,6 +185,10 @@ func (g *Gateway) refreshPlaylistMode(ctx context.Context, st *chanState, lowOnl
 			draw, dbase, dheaders, drate, derr := g.dev.Playlist(dctx, st.ch.Slug)
 			dcancel()
 			if derr == nil {
+				// Publish segment headers before the new playlist becomes
+				// visible so a player request cannot hit the proxy in between
+				// and receive a 403/502 from missing device signatures.
+				g.rememberHeaders(dbase, draw, dheaders, nil)
 				now := time.Now()
 				st.mu.Lock()
 				st.raw, st.base, st.fetchTime, st.lastOK, st.lastErr = draw, dbase, now, now, ""
@@ -170,7 +196,6 @@ func (g *Gateway) refreshPlaylistMode(ctx context.Context, st *chanState, lowOnl
 				st.failCount, st.retryAt = 0, time.Time{}
 				st.devFailCount, st.devRetryAt = 0, time.Time{}
 				st.mu.Unlock()
-				g.rememberHeaders(dbase, draw, dheaders, nil)
 				g.logf("%s 高码率线路刷新成功（%s）", st.ch.Slug, rateLabel(drate))
 				return nil
 			}
@@ -192,6 +217,7 @@ func (g *Gateway) refreshPlaylistMode(ctx context.Context, st *chanState, lowOnl
 	raw, base, headers, alts, info, shift, err := g.fetchPlaylistWithCache(ctx, st)
 	now := time.Now()
 	if err == nil {
+		g.rememberHeaders(base, raw, headers, alts)
 		st.mu.Lock()
 		st.raw, st.base, st.fetchTime, st.lastOK, st.lastErr, st.mode = raw, base, now, now, "", "go-bkliveinfo"
 		st.failCount, st.retryAt = 0, time.Time{}
@@ -199,7 +225,6 @@ func (g *Gateway) refreshPlaylistMode(ctx context.Context, st *chanState, lowOnl
 			st.info, st.infoAt, st.infoShift = info, now, shift
 		}
 		st.mu.Unlock()
-		g.rememberHeaders(base, raw, headers, alts)
 		g.logf("%s 刷新成功", st.ch.Slug)
 		return nil
 	}
@@ -214,10 +239,21 @@ func (g *Gateway) refreshPlaylistMode(ctx context.Context, st *chanState, lowOnl
 	if wait > 40*time.Second {
 		wait = 40 * time.Second
 	}
-	st.retryAt = now.Add(wait)
+	if lowOnly {
+		// Internal update probes must not leave a retry cooldown that blocks a
+		// real player request (copyright-restricted channels are expected to
+		// fail 1080p and fall back to the device path immediately).
+		st.retryAt = time.Time{}
+	} else {
+		st.retryAt = now.Add(wait)
+	}
 	oldRaw := st.raw != ""
 	st.mu.Unlock()
-	g.logf("%s 刷新失败（%v 后重试）: %v", st.ch.Slug, wait, err)
+	if lowOnly {
+		g.logf("%s 1080p 探测失败: %v", st.ch.Slug, err)
+	} else {
+		g.logf("%s 刷新失败（%v 后重试）: %v", st.ch.Slug, wait, err)
+	}
 	if oldRaw {
 		return nil // keep serving the previous playlist; caller will use st.raw
 	}

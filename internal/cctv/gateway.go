@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-const gatewayVersion = "go-1.2.7"
+const gatewayVersion = "go-1.2.8"
 
 type chanState struct {
 	ch        *Channel
@@ -51,6 +51,16 @@ type Gateway struct {
 	states    map[string]*chanState
 	dev       *deviceResolver
 
+	// zap debounce (original ysp-live behavior): non-4K channels start on
+	// 1080p bkliveinfo and upgrade to device high-bitrate after staying tuned.
+	zapDebounce        time.Duration
+	zapMu              sync.Mutex
+	zapLastChannel     string
+	zapTimes           map[string]time.Time
+	zapLastAccess      map[string]time.Time
+	zapPendingChannels map[string]bool
+	zapGenerations     map[string]int
+
 	segMu       sync.Mutex
 	segHeaders  map[string]map[string]string
 	segAlts     map[string][]string
@@ -66,17 +76,22 @@ type Gateway struct {
 // NewGateway builds a gateway handler with an in-memory segment cache.
 func NewGateway(port int, publicURL, epgURL string, cacheMB int) *Gateway {
 	g := &Gateway{
-		port:        port,
-		publicURL:   strings.TrimRight(publicURL, "/"),
-		epgURL:      epgURL,
-		cache:       newSegmentCache(cacheMB),
-		started:     time.Now(),
-		states:      map[string]*chanState{},
-		segHeaders:  map[string]map[string]string{},
-		segAlts:     map[string][]string{},
-		segNext:     map[string]string{},
-		prefetching: map[string]chan struct{}{},
-		hostBad:     map[string]time.Time{},
+		port:               port,
+		publicURL:          strings.TrimRight(publicURL, "/"),
+		epgURL:             epgURL,
+		cache:              newSegmentCache(cacheMB),
+		started:            time.Now(),
+		states:             map[string]*chanState{},
+		segHeaders:         map[string]map[string]string{},
+		segAlts:            map[string][]string{},
+		segNext:            map[string]string{},
+		prefetching:        map[string]chan struct{}{},
+		hostBad:            map[string]time.Time{},
+		zapDebounce:        zapDebounceFromEnv(),
+		zapTimes:           map[string]time.Time{},
+		zapLastAccess:      map[string]time.Time{},
+		zapPendingChannels: map[string]bool{},
+		zapGenerations:     map[string]int{},
 	}
 	for i := range Catalog {
 		ch := &Catalog[i]

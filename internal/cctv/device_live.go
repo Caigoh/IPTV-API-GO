@@ -10,6 +10,19 @@ import (
 	"time"
 )
 
+// hasFreshEntry reports whether slug still has a cached high-bitrate entry
+// with more than minRemaining lifetime left. Used by the zap-debounce check to
+// let recently tuned channels go straight back to high bitrate.
+func (d *deviceResolver) hasFreshEntry(slug string, minRemaining time.Duration) bool {
+	if d == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	e := d.entries[strings.ToLower(slug)]
+	return e != nil && time.Until(e.expiresAt) > minRemaining
+}
+
 func (d *deviceResolver) resolveEntryLocked(ctx context.Context, slug string) (*deviceEntry, error) {
 	if e := d.entries[slug]; e != nil && time.Now().Before(e.expiresAt) {
 		return e, nil

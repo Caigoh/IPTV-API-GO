@@ -78,6 +78,11 @@ func (g *Gateway) diagText() string {
 		"架构: 纯 Go 单进程 · 主频道高码率设备线路 + 其余 bkliveinfo 1080p · 无 Python/Node 外部组件",
 		"高码率设备状态: " + devText,
 	}
+	zapText := fmt.Sprintf("非 4K 频道先出 1080p，停留 %.0f 秒后自动升码率", g.zapDebounce.Seconds())
+	if g.zapDebounce <= 0 {
+		zapText = "已关闭（非 4K 频道直接走高码率设备线路，失败回退 1080p）"
+	}
+	info = append(info, "换台防抖: "+zapText)
 	count, sizeMB, hitRate, hits, misses := g.cache.Stats()
 	info = append(info, fmt.Sprintf("分片内存缓存: 条目=%d, 占用=%.1fMB, 命中率=%.1f%% (命中:%d/未中:%d)", count, sizeMB, hitRate, hits, misses))
 	info = append(info, "--- 频道状态列表 ---")
