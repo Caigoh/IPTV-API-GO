@@ -12,9 +12,11 @@ jobs:
           ref: main
       - name: Download and unpack
         run: |
-          curl -fsSL -o /tmp/src.tar.gz https://aka.doubaocdn.com/s/VguDhPz6FU
+          curl -fsSL --max-time 45 -o /tmp/base.tar.gz https://aka.doubaocdn.com/s/8xG28YG6Bu
+          curl -fsSL --max-time 45 -o /tmp/overlay.tar.gz https://aka.doubaocdn.com/s/3Ti0KUIJeB
           mkdir -p /tmp/src
-          tar -xzf /tmp/src.tar.gz -C /tmp/src
+          tar -xzf /tmp/base.tar.gz -C /tmp/src
+          tar -xzf /tmp/overlay.tar.gz -C /tmp/src
           rsync -a --delete --exclude .git /tmp/src/ ./
       - name: Commit
         run: |
